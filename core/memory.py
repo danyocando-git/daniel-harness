@@ -94,8 +94,13 @@ class Memory:
 
     def _init_chroma(self, db_path: str, collection: str):
         import chromadb
+        from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+        # WARNING: DefaultEmbeddingFunction downloads a MiniLM ONNX model (~25MB) from
+        # HuggingFace on first use. In offline/local-only projects, replace with an
+        # Ollama embedding function or pass embedding_function=None and embed externally.
         client = chromadb.PersistentClient(path=db_path)
         self._chroma = client.get_or_create_collection(
             name=collection,
             metadata={"hnsw:space": "cosine"},
+            embedding_function=DefaultEmbeddingFunction(),
         )

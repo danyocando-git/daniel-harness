@@ -148,3 +148,73 @@ def test_llm_chat_anthropic_live():
     llm = LLM(provider="anthropic", model="claude-haiku-4-5-20251001")
     reply = llm.chat("Reply with exactly: OK")
     assert "OK" in reply
+
+
+# ── Agent (structural — no live API needed) ───────────────────────────────────
+
+def test_agent_no_tools_runs():
+    """Agent with no tools returns a string without crashing."""
+    from agents.base import Agent
+    from unittest.mock import patch
+
+    with patch("core.llm.LLM.chat", return_value="mocked reply"):
+        agent = Agent(provider="ollama", model="qwen3:14b")
+        reply = agent.run("hello")
+        assert reply == "mocked reply"
+
+def test_agent_memory_accumulates():
+    """After two turns, memory has both user messages."""
+    from agents.base import Agent
+    from unittest.mock import patch
+
+    with patch("core.llm.LLM.chat", return_value="ok"):
+        agent = Agent(provider="ollama", model="qwen3:14b")
+        agent.run("first message")
+        agent.run("second message")
+        msgs = agent.memory.messages()
+        user_msgs = [m["content"] for m in msgs if m["role"] == "user"]
+        assert "first message" in user_msgs
+        assert "second message" in user_msgs
+
+def test_agent_reset_clears_memory():
+    """reset() wipes conversation history."""
+    from agents.base import Agent
+    from unittest.mock import patch
+
+    with patch("core.llm.LLM.chat", return_value="ok"):
+        agent = Agent(provider="ollama", model="qwen3:14b")
+        agent.run("something")
+        agent.reset()
+        assert agent.memory.messages() == []
+
+def test_agent_tool_loop_text_no_tool_call():
+    """_tool_loop_text returns LLM reply directly when no JSON tool call in response."""
+    from agents.base import Agent
+    from core.tools import ToolRegistry
+    from unittest.mock import patch
+
+    agent = Agent(provider="ollama", model="qwen3:14b")
+
+    @agent.tools.tool
+    def dummy(x: str) -> str:
+        """A dummy tool."""
+        return f"result:{x}"
+
+    with patch("core.llm.LLM.chat", return_value="plain text, no tool call"):
+        result = agent._tool_loop_text([{"role": "user", "content": "hi"}])
+        assert result == "plain text, no tool call"
+
+def test_tool_registry_register_custom_name_schema():
+    """register(fn, name=...) must use the custom name in the schema, not fn.__name__."""
+    from core.tools import ToolRegistry
+
+    def internal_fn(q: str) -> str:
+        """Search something."""
+        return q
+
+    reg = ToolRegistry()
+    reg.register(internal_fn, name="search")
+
+    schema = reg.schemas("anthropic")[0]
+    assert schema["name"] == "search", f"Expected 'search', got '{schema['name']}'"
+    assert reg.call("search", {"q": "test"}) == "test"
