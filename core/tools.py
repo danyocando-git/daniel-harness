@@ -1,0 +1,128 @@
+"""
+Tool registry — register Python functions as callable tools for agents.
+
+A tool is any function. Register it, and the agent can decide when to call it.
+The registry handles the schema generation (for LLM tool-calling APIs) and dispatch.
+
+Usage:
+    from core.tools import ToolRegistry
+
+    registry = ToolRegistry()
+
+    @registry.tool
+    def get_stock_price(ticker: str) -> str:
+        \"\"\"Get the current price of a stock ticker.\"\"\"
+        import yfinance as yf
+        return str(yf.Ticker(ticker).fast_info["last_price"])
+
+    @registry.tool
+    def search_web(query: str) -> str:
+        \"\"\"Search the web and return a summary.\"\"\"
+        ...
+
+    # Get all tools as Anthropic-compatible schema
+    schemas = registry.schemas(provider="anthropic")
+
+    # Dispatch a tool call (from LLM response)
+    result = registry.call("get_stock_price", {"ticker": "NVDA"})
+
+    # List registered tools
+    print(registry.names())
+"""
+
+import inspect
+from typing import Callable, Optional
+
+
+class ToolRegistry:
+    def __init__(self):
+        self._tools: dict[str, Callable] = {}
+
+    # ── Registration ──────────────────────────────────────────────────────────
+
+    def tool(self, fn: Callable) -> Callable:
+        """Decorator — register a function as a tool."""
+        self._tools[fn.__name__] = fn
+        return fn
+
+    def register(self, fn: Callable, name: Optional[str] = None):
+        """Register a function programmatically (without decorator)."""
+        self._tools[name or fn.__name__] = fn
+
+    # ── Dispatch ──────────────────────────────────────────────────────────────
+
+    def call(self, name: str, args: dict) -> str:
+        """Call a tool by name with a dict of arguments. Returns str result."""
+        if name not in self._tools:
+            return f"Error: tool '{name}' not found. Available: {self.names()}"
+        try:
+            result = self._tools[name](**args)
+            return str(result)
+        except Exception as e:
+            return f"Error calling '{name}': {e}"
+
+    # ── Schema generation ─────────────────────────────────────────────────────
+
+    def schemas(self, provider: str = "anthropic") -> list:
+        """Return tool schemas for the given provider's tool-calling format."""
+        if provider == "anthropic":
+            return [self._anthropic_schema(fn) for fn in self._tools.values()]
+        if provider in ("openai", "deepseek"):
+            return [self._openai_schema(fn) for fn in self._tools.values()]
+        raise ValueError(f"Unknown provider '{provider}'. Options: anthropic, openai, deepseek")
+
+    # ── Introspection ─────────────────────────────────────────────────────────
+
+    def names(self) -> list:
+        return list(self._tools.keys())
+
+    def __len__(self):
+        return len(self._tools)
+
+    # ── Internal ──────────────────────────────────────────────────────────────
+
+    def _params(self, fn: Callable) -> dict:
+        """Extract parameter schema from function signature."""
+        sig    = inspect.signature(fn)
+        hints  = fn.__annotations__
+        props  = {}
+        required = []
+        for name, param in sig.parameters.items():
+            if name == "self":
+                continue
+            py_type = hints.get(name, str)
+            props[name] = {"type": self._py_to_json(py_type)}
+            if param.default is inspect.Parameter.empty:
+                required.append(name)
+        return {"properties": props, "required": required}
+
+    def _py_to_json(self, py_type) -> str:
+        return {str: "string", int: "integer", float: "number",
+                bool: "boolean", list: "array", dict: "object"}.get(py_type, "string")
+
+    def _anthropic_schema(self, fn: Callable) -> dict:
+        p = self._params(fn)
+        return {
+            "name":        fn.__name__,
+            "description": (fn.__doc__ or "").strip(),
+            "input_schema": {
+                "type":       "object",
+                "properties": p["properties"],
+                "required":   p["required"],
+            },
+        }
+
+    def _openai_schema(self, fn: Callable) -> dict:
+        p = self._params(fn)
+        return {
+            "type": "function",
+            "function": {
+                "name":        fn.__name__,
+                "description": (fn.__doc__ or "").strip(),
+                "parameters": {
+                    "type":       "object",
+                    "properties": p["properties"],
+                    "required":   p["required"],
+                },
+            },
+        }
