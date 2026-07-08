@@ -98,7 +98,8 @@ class Agent:
                 messages=msgs,
             )
             if resp.stop_reason == "end_turn":
-                return resp.content[0].text
+                text_blocks = [b for b in resp.content if hasattr(b, "text")]
+                return text_blocks[0].text if text_blocks else ""
 
             if resp.stop_reason == "tool_use":
                 msgs.append({"role": "assistant", "content": resp.content})
@@ -151,26 +152,32 @@ class Agent:
         """Fallback for models without native tool calling — ReAct-style text loop.
         # WARNING: fragile — depends on model following exact JSON format. Test before use.
         """
+        import json, re
         tool_desc = "\n".join(
-            f"- {name}: call with JSON {{'tool': '{name}', 'args': {{...}}}}"
+            f'- {name}: {self.tools._tools[name].__doc__ or ""}\n'
+            f'  Call with: {json.dumps({"tool": name, "args": {"param": "value"}})}'
             for name in self.tools.names()
         )
         system = (
             f"{self.system_prompt}\n\n"
-            f"Available tools (reply with JSON to call one):\n{tool_desc}\n\n"
-            f"When you have the final answer, reply normally without JSON."
+            f"Available tools:\n{tool_desc}\n\n"
+            f'To call a tool, reply with ONLY valid JSON: {{"tool": "name", "args": {{...}}}}\n'
+            f"When you have the final answer, reply normally in plain text without JSON."
         )
         msgs = list(messages)
 
         for _ in range(self.max_tool_rounds):
             reply = self.llm.chat(msgs, system=system)
-            import json, re
-            m = re.search(r'\{"tool":\s*"(\w+)",\s*"args":\s*(\{.*?\})\}', reply, re.DOTALL)
+            m = re.search(r'\{[^{}]*"tool"[^{}]*"args"[^{}]*\{[^{}]*\}[^{}]*\}', reply, re.DOTALL)
             if not m:
                 return reply
-            name   = m.group(1)
-            args   = json.loads(m.group(2))
-            result = self.tools.call(name, args)
+            try:
+                call   = json.loads(m.group())
+                name   = call["tool"]
+                args   = call.get("args", {})
+                result = self.tools.call(name, args)
+            except Exception as e:
+                result = f"Parse error: {e}"
             msgs.append({"role": "assistant", "content": reply})
             msgs.append({"role": "user",      "content": f"Tool result: {result}"})
 

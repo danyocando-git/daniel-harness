@@ -66,9 +66,9 @@ class ToolRegistry:
     def schemas(self, provider: str = "anthropic") -> list:
         """Return tool schemas for the given provider's tool-calling format."""
         if provider == "anthropic":
-            return [self._anthropic_schema(fn) for fn in self._tools.values()]
+            return [self._anthropic_schema(name, fn) for name, fn in self._tools.items()]
         if provider in ("openai", "deepseek"):
-            return [self._openai_schema(fn) for fn in self._tools.values()]
+            return [self._openai_schema(name, fn) for name, fn in self._tools.items()]
         raise ValueError(f"Unknown provider '{provider}'. Options: anthropic, openai, deepseek")
 
     # ── Introspection ─────────────────────────────────────────────────────────
@@ -100,10 +100,10 @@ class ToolRegistry:
         return {str: "string", int: "integer", float: "number",
                 bool: "boolean", list: "array", dict: "object"}.get(py_type, "string")
 
-    def _anthropic_schema(self, fn: Callable) -> dict:
+    def _anthropic_schema(self, name: str, fn: Callable) -> dict:
         p = self._params(fn)
         return {
-            "name":        fn.__name__,
+            "name":        name,
             "description": (fn.__doc__ or "").strip(),
             "input_schema": {
                 "type":       "object",
@@ -112,12 +112,12 @@ class ToolRegistry:
             },
         }
 
-    def _openai_schema(self, fn: Callable) -> dict:
+    def _openai_schema(self, name: str, fn: Callable) -> dict:
         p = self._params(fn)
         return {
             "type": "function",
             "function": {
-                "name":        fn.__name__,
+                "name":        name,
                 "description": (fn.__doc__ or "").strip(),
                 "parameters": {
                     "type":       "object",

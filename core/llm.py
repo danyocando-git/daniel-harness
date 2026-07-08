@@ -63,10 +63,13 @@ class LLM:
     def _anthropic(self, messages, system):
         import anthropic
         client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        kwargs = dict(model=self.model, max_tokens=self.max_tokens, messages=messages)
+        kwargs = dict(model=self.model, max_tokens=self.max_tokens,
+                      temperature=self.temperature, messages=messages)
         if system:
             kwargs["system"] = system
-        return client.messages.create(**kwargs).content[0].text
+        resp = client.messages.create(**kwargs)
+        text_blocks = [b for b in resp.content if hasattr(b, "text")]
+        return text_blocks[0].text if text_blocks else ""
 
     def _openai_compat(self, messages, system):
         from openai import OpenAI
