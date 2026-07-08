@@ -73,78 +73,53 @@ class Agent:
 
     def _tool_loop(self, messages: list) -> str:
         """Run LLM → tool calls → LLM until no more tool calls or max rounds."""
+        if self.llm.provider == "ollama":
+            # Ollama has no stable native tool calling — text fallback
+            return self._tool_loop_text(messages)
+        return self._tool_loop_native(messages)
+
+    def _tool_loop_native(self, messages: list) -> str:
+        """Single loop for providers with native tool calling (Anthropic, OpenAI, DeepSeek)."""
         provider = self.llm.provider
-
-        if provider == "anthropic":
-            return self._tool_loop_anthropic(messages)
-        if provider in ("openai", "deepseek"):
-            return self._tool_loop_openai(messages)
-        # Ollama: no native tool calling — inject tool descriptions in system prompt
-        return self._tool_loop_text(messages)
-
-    def _tool_loop_anthropic(self, messages: list) -> str:
-        import anthropic
-        import os
-        client  = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        schemas = self.tools.schemas("anthropic")
+        schema_fmt = "anthropic" if provider == "anthropic" else "openai"
+        schemas = self.tools.schemas(schema_fmt)
         msgs    = list(messages)
 
         for _ in range(self.max_tool_rounds):
-            resp = client.messages.create(
-                model=self.llm.model,
-                max_tokens=self.llm.max_tokens,
-                system=self.system_prompt,
-                tools=schemas,
-                messages=msgs,
+            text, tool_calls, stop_reason = self.llm.chat_with_tools(
+                msgs, schemas, system=self.system_prompt
             )
-            if resp.stop_reason == "end_turn":
-                text_blocks = [b for b in resp.content if hasattr(b, "text")]
-                return text_blocks[0].text if text_blocks else ""
 
-            if resp.stop_reason == "tool_use":
-                msgs.append({"role": "assistant", "content": resp.content})
-                tool_results = []
-                for block in resp.content:
-                    if block.type == "tool_use":
-                        result = self.tools.call(block.name, block.input)
-                        # WARNING: tool_result format follows Anthropic docs but not live-tested
-                        # in this repo. Verify with ANTHROPIC_API_KEY set before production use.
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": result,
-                        })
-                msgs.append({"role": "user", "content": tool_results})
-                continue
+            if stop_reason == "max_tokens":
+                return text or "Response truncated (max_tokens reached)."
 
-            # Unexpected stop reason
-            break
+            if not tool_calls:
+                return text
 
-        return "Max tool rounds reached without a final answer."
-
-    def _tool_loop_openai(self, messages: list) -> str:
-        from openai import OpenAI
-        import os
-        bases   = {"deepseek": "https://api.deepseek.com", "openai": "https://api.openai.com/v1"}
-        keys    = {"deepseek": os.getenv("DEEPSEEK_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
-        client  = OpenAI(base_url=bases[self.llm.provider], api_key=keys[self.llm.provider])
-        schemas = self.tools.schemas("openai")
-        msgs    = [{"role": "system", "content": self.system_prompt}] + list(messages)
-
-        for _ in range(self.max_tool_rounds):
-            resp = client.chat.completions.create(
-                model=self.llm.model, messages=msgs, tools=schemas,
-                temperature=self.llm.temperature, max_tokens=self.llm.max_tokens,
-            )
-            msg = resp.choices[0].message
-            if not msg.tool_calls:
-                return msg.content
-
-            msgs.append(msg)
-            for tc in msg.tool_calls:
+            # Append tool calls + results in the format each provider expects
+            if provider == "anthropic":
+                # Anthropic needs the raw content blocks back — reconstruct from tool_calls
+                assistant_content = ([{"type": "text", "text": text}] if text else []) + [
+                    {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]}
+                    for tc in tool_calls
+                ]
+                msgs.append({"role": "assistant", "content": assistant_content})
+                msgs.append({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": tc["id"],
+                     "content": self.tools.call(tc["name"], tc["args"])}
+                    for tc in tool_calls
+                ]})
+            else:
+                # OpenAI/DeepSeek format
                 import json
-                result = self.tools.call(tc.function.name, json.loads(tc.function.arguments))
-                msgs.append({"role": "tool", "tool_call_id": tc.id, "content": result})
+                msgs.append({"role": "assistant", "content": text, "tool_calls": [
+                    {"id": tc["id"], "type": "function",
+                     "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])}}
+                    for tc in tool_calls
+                ]})
+                for tc in tool_calls:
+                    msgs.append({"role": "tool", "tool_call_id": tc["id"],
+                                 "content": self.tools.call(tc["name"], tc["args"])})
 
         return "Max tool rounds reached without a final answer."
 

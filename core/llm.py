@@ -40,6 +40,22 @@ class LLM:
 
     # ── Public ────────────────────────────────────────────────────────────────
 
+    def chat_with_tools(self, messages, schemas: list, system: Optional[str] = None) -> tuple:
+        """Call LLM with tool schemas. Returns (reply_text, tool_calls, stop_reason).
+
+        tool_calls is a list of {"id": ..., "name": ..., "args": {...}} dicts, or [] if none.
+        stop_reason is "end_turn", "tool_use", or "max_tokens".
+        # WARNING: Ollama native tool calling not implemented here — Agent falls back to text loop.
+        """
+        msgs = self._normalize(messages)
+        sys  = system or self.system
+
+        if self.provider == "anthropic":
+            return self._anthropic_tools(msgs, schemas, sys)
+        if self.provider in ("deepseek", "openai"):
+            return self._openai_compat_tools(msgs, schemas, sys)
+        raise NotImplementedError(f"chat_with_tools not supported for provider '{self.provider}'")
+
     def chat(self, messages, system: Optional[str] = None) -> str:
         """Send messages, return assistant reply as string.
 
@@ -57,6 +73,45 @@ class LLM:
             return self._openai_compat(msgs, sys)
         if self.provider == "ollama":
             return self._ollama(msgs, sys)
+
+    # ── Providers (with tools) ────────────────────────────────────────────────
+
+    def _anthropic_tools(self, messages, schemas, system):
+        import anthropic
+        client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        kwargs = dict(model=self.model, max_tokens=self.max_tokens,
+                      temperature=self.temperature, messages=messages, tools=schemas)
+        if system:
+            kwargs["system"] = system
+        resp = client.messages.create(**kwargs)
+        text_blocks = [b for b in resp.content if hasattr(b, "text")]
+        text = text_blocks[0].text if text_blocks else ""
+        tool_calls = [
+            {"id": b.id, "name": b.name, "args": b.input}
+            for b in resp.content if b.type == "tool_use"
+        ]
+        return text, tool_calls, resp.stop_reason
+
+    def _openai_compat_tools(self, messages, schemas, system):
+        from openai import OpenAI
+        bases  = {"deepseek": "https://api.deepseek.com", "openai": "https://api.openai.com/v1"}
+        keys   = {"deepseek": os.getenv("DEEPSEEK_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
+        client = OpenAI(base_url=bases[self.provider], api_key=keys[self.provider])
+        all_msgs = ([{"role": "system", "content": system}] if system else []) + messages
+        resp = client.chat.completions.create(
+            model=self.model, messages=all_msgs, tools=schemas,
+            temperature=self.temperature, max_tokens=self.max_tokens,
+        )
+        msg = resp.choices[0].message
+        tool_calls = []
+        if msg.tool_calls:
+            import json
+            tool_calls = [
+                {"id": tc.id, "name": tc.function.name, "args": json.loads(tc.function.arguments)}
+                for tc in msg.tool_calls
+            ]
+        stop = "tool_use" if tool_calls else "end_turn"
+        return msg.content or "", tool_calls, stop
 
     # ── Providers ─────────────────────────────────────────────────────────────
 
