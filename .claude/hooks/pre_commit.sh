@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # PreToolUse hook — runs verificar.sh before any git commit.
 # Claude Code passes the tool call as JSON on stdin.
+# Exit 2 to block the commit; exit 0 to allow it through.
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 INPUT=$(cat)
@@ -14,5 +15,5 @@ except Exception:
 " 2>/dev/null || true)
 
 if printf '%s' "$CMD" | grep -q 'git commit'; then
-    bash "$ROOT/scripts/verificar.sh"
+    bash "$ROOT/scripts/verificar.sh" || exit 2
 fi

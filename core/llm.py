@@ -155,8 +155,7 @@ class LLM:
         if system:
             kwargs["system"] = system
         resp = client.messages.create(**kwargs)
-        text_blocks = [b for b in resp.content if hasattr(b, "text")]
-        return text_blocks[0].text if text_blocks else ""
+        return " ".join(b.text for b in resp.content if hasattr(b, "text"))
 
     def _openai_compat(self, messages, system):
         from openai import OpenAI
@@ -168,7 +167,7 @@ class LLM:
             model=self.model, messages=all_msgs,
             temperature=self.temperature, max_tokens=self.max_tokens,
         )
-        return resp.choices[0].message.content
+        return resp.choices[0].message.content or ""
 
     def _ollama(self, messages, system):
         import requests

@@ -108,14 +108,11 @@ class Memory:
 
         class _OllamaEF(EmbeddingFunction):
             def __call__(self, input: Documents) -> Embeddings:
-                embeddings = []
-                for text in input:
-                    # /api/embed is the current endpoint (replaces deprecated /api/embeddings)
-                    r = requests.post(f"{host}/api/embed",
-                                      json={"model": model, "input": text}, timeout=60)
-                    r.raise_for_status()
-                    embeddings.append(r.json()["embeddings"][0])
-                return embeddings
+                # /api/embed accepts a list — one HTTP call for the whole batch
+                r = requests.post(f"{host}/api/embed",
+                                  json={"model": model, "input": input}, timeout=60)
+                r.raise_for_status()
+                return r.json()["embeddings"]
 
         return _OllamaEF()
 

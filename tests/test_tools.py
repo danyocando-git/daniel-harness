@@ -358,6 +358,7 @@ def test_py_to_json_pep604_union():
 def test_retry_on_transient_error():
     """LLM._retry retries on connection errors and succeeds on the third attempt."""
     from core.llm import LLM
+    from unittest.mock import patch
     llm = LLM(provider="ollama", model="qwen3:14b")
 
     attempts = {"n": 0}
@@ -368,7 +369,8 @@ def test_retry_on_transient_error():
             raise ConnectionError("transient")
         return "ok"
 
-    result = llm._retry(flaky, max_attempts=3)
+    with patch("core.llm.time.sleep"):  # avoid real sleeps in tests
+        result = llm._retry(flaky, max_attempts=3)
     assert result == "ok"
     assert attempts["n"] == 3
 

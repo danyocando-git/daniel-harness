@@ -128,8 +128,18 @@ class Agent:
                      "content": self.tools.call(tc["name"], tc["args"])}
                     for tc in tool_calls
                 ]})
+            elif provider == "ollama":
+                # Ollama expects arguments as a dict object, not a JSON string
+                msgs.append({"role": "assistant", "content": text, "tool_calls": [
+                    {"id": tc["id"], "type": "function",
+                     "function": {"name": tc["name"], "arguments": tc["args"]}}
+                    for tc in tool_calls
+                ]})
+                for tc in tool_calls:
+                    msgs.append({"role": "tool", "tool_call_id": tc["id"],
+                                 "content": self.tools.call(tc["name"], tc["args"])})
             else:
-                # OpenAI/DeepSeek/Ollama format
+                # OpenAI/DeepSeek: arguments must be a JSON string per OpenAI API spec
                 msgs.append({"role": "assistant", "content": text, "tool_calls": [
                     {"id": tc["id"], "type": "function",
                      "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])}}
