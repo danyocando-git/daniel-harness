@@ -16,11 +16,20 @@ El loop de texto (ReAct fallback, disponible pero no usado por defecto) depende 
 el modelo siga el formato exacto `{"tool": "name", "args": {...}}`. Frágil en práctica.
 Sólo usar para modelos que no soporten tool calling nativo.
 
+## agents/base.py — memory
+
+**Tool exchanges no se persisten en Memory.**
+Solo la respuesta final del agente se guarda en memoria de conversación. Los resultados
+intermedios de tool calls no son visibles en turnos posteriores — el modelo no puede
+razonar sobre "qué herramienta llamé antes y qué devolvió". Diseño deliberado para
+mantener el contexto limpio. Si un proyecto lo necesita, persistir manualmente los
+tool results antes de llamar a `agent.run()`.
+
 ## core/llm.py
 
-**Sin retry ni manejo de rate limits.**
-Si la API devuelve 429 (rate limit) o 503, la excepción sube sin reintentar.
-Para uso en producción, envolver `llm.chat()` con tenacity o similar.
+**Retry limitado a 3 intentos con backoff exponencial.**
+`_retry()` cubre 429, 5xx, connection y timeout. No cubre cuotas diarias ni errores
+de autenticación (401/403) — esos suben inmediatamente sin reintentar.
 
 **Ollama tool calling requiere modelo compatible.**
 `_ollama_tools()` usa el endpoint `/api/chat` con parámetro `tools` (soportado desde

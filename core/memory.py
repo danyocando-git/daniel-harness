@@ -103,15 +103,18 @@ class Memory:
     def _make_ollama_ef(model: str, host: str):
         """Build a ChromaDB-compatible embedding function backed by local Ollama."""
         import requests
+        from chromadb.api.types import Documents, Embeddings
+        from chromadb.utils.embedding_functions import EmbeddingFunction
 
-        class _OllamaEF:
-            def __call__(self, input: list[str]) -> list[list[float]]:
+        class _OllamaEF(EmbeddingFunction):
+            def __call__(self, input: Documents) -> Embeddings:
                 embeddings = []
                 for text in input:
-                    r = requests.post(f"{host}/api/embeddings",
-                                      json={"model": model, "prompt": text}, timeout=60)
+                    # /api/embed is the current endpoint (replaces deprecated /api/embeddings)
+                    r = requests.post(f"{host}/api/embed",
+                                      json={"model": model, "input": text}, timeout=60)
                     r.raise_for_status()
-                    embeddings.append(r.json()["embedding"])
+                    embeddings.append(r.json()["embeddings"][0])
                 return embeddings
 
         return _OllamaEF()
