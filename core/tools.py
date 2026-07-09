@@ -98,13 +98,13 @@ class ToolRegistry:
 
     def _py_to_json(self, py_type) -> str:
         import types as _types
-        # Unwrap Optional[X] → X
-        origin = getattr(py_type, "__origin__", None)
-        if origin is _types.UnionType or str(origin) == "typing.Union":
-            args = [a for a in py_type.__args__ if a is not type(None)]
+        import typing
+        # Unwrap Optional[X]/Union[X,None] — both typing.Optional and PEP-604 (int | None)
+        if isinstance(py_type, _types.UnionType) or typing.get_origin(py_type) is typing.Union:
+            args = [a for a in typing.get_args(py_type) if a is not type(None)]
             py_type = args[0] if args else str
-            origin = getattr(py_type, "__origin__", None)
         # Handle generics: list[str], dict[str, Any], etc.
+        origin = typing.get_origin(py_type)
         if origin in (list, tuple):
             return "array"
         if origin is dict:

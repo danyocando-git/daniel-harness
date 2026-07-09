@@ -41,15 +41,21 @@ class Agent:
 
     def __init__(
         self,
-        provider:   str  = None,
-        model:      str  = None,
-        db_path:    str  = None,    # set to enable long-term memory
-        window:     int  = 20,
-        trace_path: str  = None,    # set to write tool-call trace JSONL (e.g. "trace.jsonl")
+        provider:           str  = None,
+        model:              str  = None,
+        db_path:            str  = None,    # set to enable long-term memory
+        window:             int  = 20,
+        trace_path:         str  = None,    # set to write tool-call trace JSONL
+        embedding_function       = None,    # custom ChromaDB embedding function
+        ollama_embed_model: str  = None,    # e.g. "nomic-embed-text" for local embeddings
+        ollama_embed_host:  str  = "http://localhost:11434",
         **llm_kwargs,
     ):
         self.llm        = LLM(provider=provider, model=model, system=self.system_prompt, **llm_kwargs)
-        self.memory     = Memory(db_path=db_path, window=window)
+        self.memory     = Memory(db_path=db_path, window=window,
+                                 embedding_function=embedding_function,
+                                 ollama_model=ollama_embed_model,
+                                 ollama_host=ollama_embed_host)
         self.tools      = ToolRegistry()
         self.trace_path = trace_path
 
@@ -84,7 +90,8 @@ class Agent:
     def _tool_loop_native(self, messages: list) -> str:
         """Single loop for all providers with native tool calling."""
         provider = self.llm.provider
-        schema_fmt = "anthropic" if provider == "anthropic" else "openai"
+        # ollama passes schemas to _ollama_tools which expects anthropic format internally
+        schema_fmt = "anthropic" if provider in ("anthropic", "ollama") else "openai"
         schemas = self.tools.schemas(schema_fmt)
         msgs    = list(messages)
 

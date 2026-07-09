@@ -15,6 +15,7 @@ Usage:
 """
 
 import os
+import time
 from typing import Optional
 
 PROVIDERS = ("anthropic", "deepseek", "openai", "ollama")
@@ -50,29 +51,27 @@ class LLM:
         sys  = system or self.system
 
         if self.provider == "anthropic":
-            return self._anthropic_tools(msgs, schemas, sys)
+            return self._retry(lambda: self._anthropic_tools(msgs, schemas, sys))
         if self.provider in ("deepseek", "openai"):
-            return self._openai_compat_tools(msgs, schemas, sys)
+            return self._retry(lambda: self._openai_compat_tools(msgs, schemas, sys))
         if self.provider == "ollama":
-            return self._ollama_tools(msgs, schemas, sys)
+            return self._retry(lambda: self._ollama_tools(msgs, schemas, sys))
 
     def chat(self, messages, system: Optional[str] = None) -> str:
         """Send messages, return assistant reply as string.
 
         messages: str (single user turn) or list of {role, content} dicts.
         system:   overrides instance system prompt for this call only.
-        # WARNING: no retry on rate limits (429) or transient errors (503).
-        # For production, wrap calls with tenacity or similar.
         """
         msgs = self._normalize(messages)
         sys  = system or self.system
 
         if self.provider == "anthropic":
-            return self._anthropic(msgs, sys)
+            return self._retry(lambda: self._anthropic(msgs, sys))
         if self.provider in ("deepseek", "openai"):
-            return self._openai_compat(msgs, sys)
+            return self._retry(lambda: self._openai_compat(msgs, sys))
         if self.provider == "ollama":
-            return self._ollama(msgs, sys)
+            return self._retry(lambda: self._ollama(msgs, sys))
 
     # ── Providers (with tools) ────────────────────────────────────────────────
 
@@ -84,8 +83,7 @@ class LLM:
         if system:
             kwargs["system"] = system
         resp = client.messages.create(**kwargs)
-        text_blocks = [b for b in resp.content if hasattr(b, "text")]
-        text = text_blocks[0].text if text_blocks else ""
+        text = " ".join(b.text for b in resp.content if hasattr(b, "text"))
         tool_calls = [
             {"id": b.id, "name": b.name, "args": b.input}
             for b in resp.content if b.type == "tool_use"
@@ -110,7 +108,8 @@ class LLM:
                 {"id": tc.id, "name": tc.function.name, "args": json.loads(tc.function.arguments)}
                 for tc in msg.tool_calls
             ]
-        stop = "tool_use" if tool_calls else "end_turn"
+        finish = resp.choices[0].finish_reason
+        stop = "max_tokens" if finish == "length" else ("tool_use" if tool_calls else "end_turn")
         return msg.content or "", tool_calls, stop
 
     def _ollama_tools(self, messages, schemas, system):
@@ -142,7 +141,8 @@ class LLM:
              "args": tc["function"].get("arguments", {})}
             for tc in raw_calls
         ]
-        stop = "tool_use" if tool_calls else "end_turn"
+        done_reason = resp.json().get("done_reason", "")
+        stop = "max_tokens" if done_reason == "length" else ("tool_use" if tool_calls else "end_turn")
         return text, tool_calls, stop
 
     # ── Providers ─────────────────────────────────────────────────────────────
@@ -184,6 +184,26 @@ class LLM:
         return resp.json()["message"]["content"]
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _retry(self, fn, max_attempts: int = 3):
+        """Retry fn on transient errors (connection refused, 429, 5xx). Raises on final failure."""
+        for attempt in range(max_attempts):
+            try:
+                return fn()
+            except Exception as e:
+                status = (getattr(getattr(e, "response", None), "status_code", None)
+                          or getattr(e, "status_code", None))
+                name = type(e).__name__.lower()
+                transient = (
+                    status in (429, 500, 502, 503, 504)
+                    or "connection" in name
+                    or "timeout" in name
+                    or "ratelimit" in name
+                )
+                if transient and attempt < max_attempts - 1:
+                    time.sleep(2 ** attempt)
+                    continue
+                raise
 
     def _normalize(self, messages) -> list:
         if isinstance(messages, str):

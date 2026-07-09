@@ -301,3 +301,91 @@ def test_tool_loop_native_trace_written(tmp_path):
     record = json.loads(lines[0])
     assert record["tool"] == "ping"
     assert record["args"] == {"x": "a"}
+
+
+def test_ollama_tool_schema_contract():
+    """Schemas flow from ToolRegistry through Agent into _ollama_tools without KeyError.
+
+    Mocks only requests.post — real schema generation and conversion run end-to-end.
+    This is the test that catches C1 (KeyError: 'name' when Agent passed OpenAI-format
+    schemas to _ollama_tools which expects Anthropic format).
+    """
+    import json
+    from agents.base import Agent
+    from unittest.mock import patch, MagicMock
+
+    agent = Agent(provider="ollama", model="qwen3:14b")
+
+    @agent.tools.tool
+    def lookup(ticker: str) -> str:
+        """Look up a stock ticker."""
+        return f"price:{ticker}"
+
+    # First response: Ollama requests a tool call
+    first_response = MagicMock()
+    first_response.json.return_value = {
+        "message": {
+            "content": "",
+            "tool_calls": [{"function": {"name": "lookup", "arguments": {"ticker": "NVDA"}}}],
+        },
+        "done_reason": "tool_calls",
+    }
+    first_response.raise_for_status = lambda: None
+
+    # Second response: Ollama returns final text
+    second_response = MagicMock()
+    second_response.json.return_value = {
+        "message": {"content": "NVDA is at price:NVDA", "tool_calls": []},
+        "done_reason": "stop",
+    }
+    second_response.raise_for_status = lambda: None
+
+    with patch("requests.post", side_effect=[first_response, second_response]):
+        result = agent._tool_loop_native([{"role": "user", "content": "What is NVDA?"}])
+
+    assert "NVDA" in result
+
+
+def test_py_to_json_pep604_union():
+    """_py_to_json must handle PEP-604 style unions (int | None)."""
+    from core.tools import ToolRegistry
+    reg = ToolRegistry()
+    assert reg._py_to_json(int | None) == "integer"
+    assert reg._py_to_json(str | None) == "string"
+    assert reg._py_to_json(list[str] | None) == "array"
+
+
+def test_retry_on_transient_error():
+    """LLM._retry retries on connection errors and succeeds on the third attempt."""
+    from core.llm import LLM
+    llm = LLM(provider="ollama", model="qwen3:14b")
+
+    attempts = {"n": 0}
+
+    def flaky():
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            raise ConnectionError("transient")
+        return "ok"
+
+    result = llm._retry(flaky, max_attempts=3)
+    assert result == "ok"
+    assert attempts["n"] == 3
+
+
+def test_retry_raises_on_non_transient():
+    """LLM._retry does not retry on non-transient errors (e.g. ValueError)."""
+    import pytest
+    from core.llm import LLM
+    llm = LLM(provider="ollama", model="qwen3:14b")
+
+    attempts = {"n": 0}
+
+    def bad():
+        attempts["n"] += 1
+        raise ValueError("bad input")
+
+    with pytest.raises(ValueError):
+        llm._retry(bad, max_attempts=3)
+
+    assert attempts["n"] == 1

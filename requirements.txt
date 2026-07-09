@@ -1,5 +1,6 @@
 # Core — always needed
 python-dotenv
+requests
 
 # LLM providers — install only what you use
 anthropic>=0.40.0

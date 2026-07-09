@@ -2,14 +2,17 @@
 # Un comando, resultado honesto. Corre antes de cada commit.
 set -e
 
-PYTHON="$(dirname "$0")/../venv/bin/python"
+# Always run from repo root regardless of caller's cwd
+cd "$(dirname "$0")/.."
+
+PYTHON="./venv/bin/python"
 
 echo "── lint ──────────────────────────────────────────"
-if ! command -v ruff &>/dev/null; then
-    echo "ERROR: ruff no encontrado. Instala con: pip install ruff"
+if ! "$PYTHON" -m ruff --version &>/dev/null; then
+    echo "ERROR: ruff no encontrado en venv. Instala con: ./venv/bin/pip install ruff"
     exit 1
 fi
-ruff check . && ruff format --check .
+"$PYTHON" -m ruff check . && "$PYTHON" -m ruff format --check .
 
 echo "── tests ─────────────────────────────────────────"
 "$PYTHON" -m pytest tests/ -q
