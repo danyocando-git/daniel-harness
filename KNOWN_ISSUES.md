@@ -36,3 +36,4 @@ de autenticación (401/403) — esos suben inmediatamente sin reintentar.
 Ollama 0.3+). Modelos sin soporte nativo de tool calling (ej. llama2) ignoran las tools
 y responden en texto plano — el resultado será vacío en tool_calls, no un error explícito.
 Verificar con `TEST_OLLAMA=1 python -m pytest tests/ -v` antes de usar en producción.
+test
