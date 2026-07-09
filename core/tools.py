@@ -97,6 +97,18 @@ class ToolRegistry:
         return {"properties": props, "required": required}
 
     def _py_to_json(self, py_type) -> str:
+        import types as _types
+        # Unwrap Optional[X] → X
+        origin = getattr(py_type, "__origin__", None)
+        if origin is _types.UnionType or str(origin) == "typing.Union":
+            args = [a for a in py_type.__args__ if a is not type(None)]
+            py_type = args[0] if args else str
+            origin = getattr(py_type, "__origin__", None)
+        # Handle generics: list[str], dict[str, Any], etc.
+        if origin in (list, tuple):
+            return "array"
+        if origin is dict:
+            return "object"
         return {str: "string", int: "integer", float: "number",
                 bool: "boolean", list: "array", dict: "object"}.get(py_type, "string")
 

@@ -30,13 +30,20 @@ from typing import Optional
 class Memory:
     def __init__(
         self,
-        db_path:    Optional[str] = None,
-        collection: str  = "default",
-        window:     int  = 20,
+        db_path:             Optional[str] = None,
+        collection:          str  = "default",
+        window:              int  = 20,
+        embedding_function=None,
+        ollama_model:        Optional[str] = None,
+        ollama_host:         str  = "http://localhost:11434",
     ):
         self.window  = window
         self._msgs   = []
         self._chroma = None
+        self._embed_fn = embedding_function
+
+        if ollama_model and not embedding_function:
+            self._embed_fn = self._make_ollama_ef(ollama_model, ollama_host)
 
         if db_path:
             self._init_chroma(db_path, collection)
@@ -92,15 +99,34 @@ class Memory:
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _make_ollama_ef(model: str, host: str):
+        """Build a ChromaDB-compatible embedding function backed by local Ollama."""
+        import requests
+
+        class _OllamaEF:
+            def __call__(self, input: list[str]) -> list[list[float]]:
+                embeddings = []
+                for text in input:
+                    r = requests.post(f"{host}/api/embeddings",
+                                      json={"model": model, "prompt": text}, timeout=60)
+                    r.raise_for_status()
+                    embeddings.append(r.json()["embedding"])
+                return embeddings
+
+        return _OllamaEF()
+
     def _init_chroma(self, db_path: str, collection: str):
         import chromadb
-        from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
-        # WARNING: DefaultEmbeddingFunction downloads a MiniLM ONNX model (~25MB) from
-        # HuggingFace on first use. In offline/local-only projects, replace with an
-        # Ollama embedding function or pass embedding_function=None and embed externally.
+        ef = self._embed_fn
+        if ef is None:
+            # WARNING: downloads a MiniLM ONNX model (~25MB) from HuggingFace on first use.
+            # For offline/local-only projects use ollama_model="nomic-embed-text" instead.
+            from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+            ef = DefaultEmbeddingFunction()
         client = chromadb.PersistentClient(path=db_path)
         self._chroma = client.get_or_create_collection(
             name=collection,
             metadata={"hnsw:space": "cosine"},
-            embedding_function=DefaultEmbeddingFunction(),
+            embedding_function=ef,
         )

@@ -45,7 +45,6 @@ class LLM:
 
         tool_calls is a list of {"id": ..., "name": ..., "args": {...}} dicts, or [] if none.
         stop_reason is "end_turn", "tool_use", or "max_tokens".
-        # WARNING: Ollama native tool calling not implemented here — Agent falls back to text loop.
         """
         msgs = self._normalize(messages)
         sys  = system or self.system
@@ -54,7 +53,8 @@ class LLM:
             return self._anthropic_tools(msgs, schemas, sys)
         if self.provider in ("deepseek", "openai"):
             return self._openai_compat_tools(msgs, schemas, sys)
-        raise NotImplementedError(f"chat_with_tools not supported for provider '{self.provider}'")
+        if self.provider == "ollama":
+            return self._ollama_tools(msgs, schemas, sys)
 
     def chat(self, messages, system: Optional[str] = None) -> str:
         """Send messages, return assistant reply as string.
@@ -112,6 +112,38 @@ class LLM:
             ]
         stop = "tool_use" if tool_calls else "end_turn"
         return msg.content or "", tool_calls, stop
+
+    def _ollama_tools(self, messages, schemas, system):
+        import requests, uuid
+        base     = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+        all_msgs = ([{"role": "system", "content": system}] if system else []) + messages
+        # Convert Anthropic-style schemas to Ollama format (OpenAI-compatible)
+        ollama_tools = [
+            {"type": "function", "function": {
+                "name": s["name"],
+                "description": s.get("description", ""),
+                "parameters": s.get("input_schema", s.get("parameters", {})),
+            }}
+            for s in schemas
+        ]
+        resp = requests.post(
+            f"{base}/api/chat",
+            json={"model": self.model, "messages": all_msgs, "tools": ollama_tools,
+                  "stream": False, "options": {"temperature": self.temperature,
+                                               "num_predict": self.max_tokens}},
+            timeout=120,
+        )
+        resp.raise_for_status()
+        msg = resp.json().get("message", {})
+        text = msg.get("content", "") or ""
+        raw_calls = msg.get("tool_calls") or []
+        tool_calls = [
+            {"id": str(uuid.uuid4()), "name": tc["function"]["name"],
+             "args": tc["function"].get("arguments", {})}
+            for tc in raw_calls
+        ]
+        stop = "tool_use" if tool_calls else "end_turn"
+        return text, tool_calls, stop
 
     # ── Providers ─────────────────────────────────────────────────────────────
 

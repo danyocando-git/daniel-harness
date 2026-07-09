@@ -8,5 +8,6 @@ openai>=1.0.0          # also covers DeepSeek (same client)
 # Long-term memory
 chromadb>=0.5.0
 
-# Tests
+# Tests + lint
 pytest>=8.0.0
+ruff>=0.4.0

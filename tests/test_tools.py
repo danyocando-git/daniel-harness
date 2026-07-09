@@ -218,3 +218,86 @@ def test_tool_registry_register_custom_name_schema():
     schema = reg.schemas("anthropic")[0]
     assert schema["name"] == "search", f"Expected 'search', got '{schema['name']}'"
     assert reg.call("search", {"q": "test"}) == "test"
+
+
+def test_py_to_json_generic_types():
+    """_py_to_json must handle list[str], dict[str, int], and Optional[str]."""
+    from core.tools import ToolRegistry
+    reg = ToolRegistry()
+    assert reg._py_to_json(list[str]) == "array"
+    assert reg._py_to_json(dict[str, int]) == "object"
+
+    import typing
+    assert reg._py_to_json(typing.Optional[str]) == "string"
+    assert reg._py_to_json(typing.Optional[int]) == "integer"
+
+
+def test_tool_loop_native_single_tool_call():
+    """_tool_loop_native calls the tool and returns final text reply."""
+    from agents.base import Agent
+    from unittest.mock import patch
+
+    agent = Agent(provider="anthropic", model="claude-haiku-4-5-20251001")
+
+    @agent.tools.tool
+    def echo(msg: str) -> str:
+        """Echo back the message."""
+        return f"echoed:{msg}"
+
+    side_effects = [
+        # First call: model requests tool use
+        ("", [{"id": "tc1", "name": "echo", "args": {"msg": "hello"}}], "tool_use"),
+        # Second call: model replies with final text
+        ("The echo returned: echoed:hello", [], "end_turn"),
+    ]
+    with patch("core.llm.LLM.chat_with_tools", side_effect=side_effects):
+        result = agent._tool_loop_native([{"role": "user", "content": "say hello"}])
+    assert result == "The echo returned: echoed:hello"
+
+
+def test_tool_loop_native_max_rounds():
+    """_tool_loop_native returns fallback message when tool calls never stop."""
+    from agents.base import Agent
+    from unittest.mock import patch
+
+    agent = Agent(provider="anthropic", model="claude-haiku-4-5-20251001")
+    agent.max_tool_rounds = 2
+
+    @agent.tools.tool
+    def loop_tool(x: str) -> str:
+        """A tool that keeps being called."""
+        return "still calling"
+
+    always_tool = ("", [{"id": "tc1", "name": "loop_tool", "args": {"x": "1"}}], "tool_use")
+    with patch("core.llm.LLM.chat_with_tools", side_effect=[always_tool, always_tool]):
+        result = agent._tool_loop_native([{"role": "user", "content": "hi"}])
+    assert "Max tool rounds" in result
+
+
+def test_tool_loop_native_trace_written(tmp_path):
+    """trace_path=... causes a JSONL record per tool call."""
+    import json
+    from agents.base import Agent
+    from unittest.mock import patch
+
+    trace_file = tmp_path / "trace.jsonl"
+    agent = Agent(provider="anthropic", model="claude-haiku-4-5-20251001",
+                  trace_path=str(trace_file))
+
+    @agent.tools.tool
+    def ping(x: str) -> str:
+        """Ping."""
+        return "pong"
+
+    side_effects = [
+        ("", [{"id": "t1", "name": "ping", "args": {"x": "a"}}], "tool_use"),
+        ("done", [], "end_turn"),
+    ]
+    with patch("core.llm.LLM.chat_with_tools", side_effect=side_effects):
+        agent._tool_loop_native([{"role": "user", "content": "go"}])
+
+    lines = trace_file.read_text().strip().splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["tool"] == "ping"
+    assert record["args"] == {"x": "a"}
