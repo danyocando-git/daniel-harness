@@ -27,36 +27,38 @@ Usage:
 """
 
 import json
-import os
 import time
 
-from core.llm    import LLM
+from core.llm import LLM
 from core.memory import Memory
-from core.tools  import ToolRegistry
+from core.tools import ToolRegistry
 
 
 class Agent:
     system_prompt: str = "You are a helpful assistant."
-    max_tool_rounds: int = 5        # safety: max tool calls per user turn
+    max_tool_rounds: int = 5  # safety: max tool calls per user turn
 
     def __init__(
         self,
-        provider:           str  = None,
-        model:              str  = None,
-        db_path:            str  = None,    # set to enable long-term memory
-        window:             int  = 20,
-        trace_path:         str  = None,    # set to write tool-call trace JSONL
-        embedding_function       = None,    # custom ChromaDB embedding function
-        ollama_embed_model: str  = None,    # e.g. "nomic-embed-text" for local embeddings
-        ollama_embed_host:  str  = "http://localhost:11434",
+        provider: str = None,
+        model: str = None,
+        db_path: str = None,  # set to enable long-term memory
+        window: int = 20,
+        trace_path: str = None,  # set to write tool-call trace JSONL
+        embedding_function=None,  # custom ChromaDB embedding function
+        ollama_embed_model: str = None,  # e.g. "nomic-embed-text" for local embeddings
+        ollama_embed_host: str = "http://localhost:11434",
         **llm_kwargs,
     ):
-        self.llm        = LLM(provider=provider, model=model, system=self.system_prompt, **llm_kwargs)
-        self.memory     = Memory(db_path=db_path, window=window,
-                                 embedding_function=embedding_function,
-                                 ollama_model=ollama_embed_model,
-                                 ollama_host=ollama_embed_host)
-        self.tools      = ToolRegistry()
+        self.llm = LLM(provider=provider, model=model, system=self.system_prompt, **llm_kwargs)
+        self.memory = Memory(
+            db_path=db_path,
+            window=window,
+            embedding_function=embedding_function,
+            ollama_model=ollama_embed_model,
+            ollama_host=ollama_embed_host,
+        )
+        self.tools = ToolRegistry()
         self.trace_path = trace_path
 
     # ── Public ────────────────────────────────────────────────────────────────
@@ -93,12 +95,10 @@ class Agent:
         # ollama passes schemas to _ollama_tools which expects anthropic format internally
         schema_fmt = "anthropic" if provider in ("anthropic", "ollama") else "openai"
         schemas = self.tools.schemas(schema_fmt)
-        msgs    = list(messages)
+        msgs = list(messages)
 
         for _ in range(self.max_tool_rounds):
-            text, tool_calls, stop_reason = self.llm.chat_with_tools(
-                msgs, schemas, system=self.system_prompt
-            )
+            text, tool_calls, stop_reason = self.llm.chat_with_tools(msgs, schemas, system=self.system_prompt)
 
             if stop_reason == "max_tokens":
                 return text or "Response truncated (max_tokens reached)."
@@ -110,44 +110,79 @@ class Agent:
             if self.trace_path and tool_calls:
                 with open(self.trace_path, "a") as _tf:
                     for tc in tool_calls:
-                        _tf.write(json.dumps({
-                            "ts": time.time(), "provider": provider,
-                            "model": self.llm.model, "tool": tc["name"], "args": tc["args"],
-                        }) + "\n")
+                        _tf.write(
+                            json.dumps(
+                                {
+                                    "ts": time.time(),
+                                    "provider": provider,
+                                    "model": self.llm.model,
+                                    "tool": tc["name"],
+                                    "args": tc["args"],
+                                }
+                            )
+                            + "\n"
+                        )
 
             # Append tool calls + results in the format each provider expects
             if provider == "anthropic":
                 # Anthropic needs the raw content blocks back — reconstruct from tool_calls
                 assistant_content = ([{"type": "text", "text": text}] if text else []) + [
-                    {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]}
-                    for tc in tool_calls
+                    {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]} for tc in tool_calls
                 ]
                 msgs.append({"role": "assistant", "content": assistant_content})
-                msgs.append({"role": "user", "content": [
-                    {"type": "tool_result", "tool_use_id": tc["id"],
-                     "content": self.tools.call(tc["name"], tc["args"])}
-                    for tc in tool_calls
-                ]})
+                msgs.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": tc["id"],
+                                "content": self.tools.call(tc["name"], tc["args"]),
+                            }
+                            for tc in tool_calls
+                        ],
+                    }
+                )
             elif provider == "ollama":
                 # Ollama expects arguments as a dict object, not a JSON string
-                msgs.append({"role": "assistant", "content": text, "tool_calls": [
-                    {"id": tc["id"], "type": "function",
-                     "function": {"name": tc["name"], "arguments": tc["args"]}}
-                    for tc in tool_calls
-                ]})
+                msgs.append(
+                    {
+                        "role": "assistant",
+                        "content": text,
+                        "tool_calls": [
+                            {
+                                "id": tc["id"],
+                                "type": "function",
+                                "function": {"name": tc["name"], "arguments": tc["args"]},
+                            }
+                            for tc in tool_calls
+                        ],
+                    }
+                )
                 for tc in tool_calls:
-                    msgs.append({"role": "tool", "tool_call_id": tc["id"],
-                                 "content": self.tools.call(tc["name"], tc["args"])})
+                    msgs.append(
+                        {"role": "tool", "tool_call_id": tc["id"], "content": self.tools.call(tc["name"], tc["args"])}
+                    )
             else:
                 # OpenAI/DeepSeek: arguments must be a JSON string per OpenAI API spec
-                msgs.append({"role": "assistant", "content": text, "tool_calls": [
-                    {"id": tc["id"], "type": "function",
-                     "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])}}
-                    for tc in tool_calls
-                ]})
+                msgs.append(
+                    {
+                        "role": "assistant",
+                        "content": text,
+                        "tool_calls": [
+                            {
+                                "id": tc["id"],
+                                "type": "function",
+                                "function": {"name": tc["name"], "arguments": json.dumps(tc["args"])},
+                            }
+                            for tc in tool_calls
+                        ],
+                    }
+                )
                 for tc in tool_calls:
-                    msgs.append({"role": "tool", "tool_call_id": tc["id"],
-                                 "content": self.tools.call(tc["name"], tc["args"])})
+                    msgs.append(
+                        {"role": "tool", "tool_call_id": tc["id"], "content": self.tools.call(tc["name"], tc["args"])}
+                    )
 
         return "Max tool rounds reached without a final answer."
 
@@ -155,10 +190,12 @@ class Agent:
         """Fallback for models without native tool calling — ReAct-style text loop.
         # WARNING: fragile — depends on model following exact JSON format. Test before use.
         """
-        import json, re
+        import json
+        import re
+
         tool_desc = "\n".join(
-            f'- {name}: {self.tools._tools[name].__doc__ or ""}\n'
-            f'  Call with: {json.dumps({"tool": name, "args": {"param": "value"}})}'
+            f"- {name}: {self.tools._tools[name].__doc__ or ''}\n"
+            f"  Call with: {json.dumps({'tool': name, 'args': {'param': 'value'}})}"
             for name in self.tools.names()
         )
         system = (
@@ -175,13 +212,13 @@ class Agent:
             if not m:
                 return reply
             try:
-                call   = json.loads(m.group())
-                name   = call["tool"]
-                args   = call.get("args", {})
+                call = json.loads(m.group())
+                name = call["tool"]
+                args = call.get("args", {})
                 result = self.tools.call(name, args)
             except Exception as e:
                 result = f"Parse error: {e}"
             msgs.append({"role": "assistant", "content": reply})
-            msgs.append({"role": "user",      "content": f"Tool result: {result}"})
+            msgs.append({"role": "user", "content": f"Tool result: {result}"})
 
         return "Max tool rounds reached without a final answer."

@@ -23,22 +23,21 @@ Usage:
     # returns list of {"text": ..., "metadata": ..., "distance": ...}
 """
 
-import os
 from typing import Optional
 
 
 class Memory:
     def __init__(
         self,
-        db_path:             Optional[str] = None,
-        collection:          str  = "default",
-        window:              int  = 20,
+        db_path: Optional[str] = None,
+        collection: str = "default",
+        window: int = 20,
         embedding_function=None,
-        ollama_model:        Optional[str] = None,
-        ollama_host:         str  = "http://localhost:11434",
+        ollama_model: Optional[str] = None,
+        ollama_host: str = "http://localhost:11434",
     ):
-        self.window  = window
-        self._msgs   = []
+        self.window = window
+        self._msgs = []
         self._chroma = None
         self._embed_fn = embedding_function
 
@@ -54,7 +53,7 @@ class Memory:
         """Append a turn to the conversation buffer."""
         self._msgs.append({"role": role, "content": content})
         if len(self._msgs) > self.window * 2:
-            self._msgs = self._msgs[-(self.window * 2):]
+            self._msgs = self._msgs[-(self.window * 2) :]
 
     def messages(self) -> list:
         """Return conversation history ready to pass to LLM.chat()."""
@@ -70,6 +69,7 @@ class Memory:
         if not self._chroma:
             raise RuntimeError("Pass db_path to Memory() to enable long-term storage.")
         import uuid
+
         self._chroma.add(
             documents=[text],
             metadatas=[metadata or {}],
@@ -109,8 +109,7 @@ class Memory:
         class _OllamaEF(EmbeddingFunction):
             def __call__(self, input: Documents) -> Embeddings:
                 # /api/embed accepts a list — one HTTP call for the whole batch
-                r = requests.post(f"{host}/api/embed",
-                                  json={"model": model, "input": input}, timeout=60)
+                r = requests.post(f"{host}/api/embed", json={"model": model, "input": input}, timeout=60)
                 r.raise_for_status()
                 return r.json()["embeddings"]
 
@@ -118,11 +117,13 @@ class Memory:
 
     def _init_chroma(self, db_path: str, collection: str):
         import chromadb
+
         ef = self._embed_fn
         if ef is None:
             # WARNING: downloads a MiniLM ONNX model (~25MB) from HuggingFace on first use.
             # For offline/local-only projects use ollama_model="nomic-embed-text" instead.
             from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+
             ef = DefaultEmbeddingFunction()
         client = chromadb.PersistentClient(path=db_path)
         self._chroma = client.get_or_create_collection(

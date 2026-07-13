@@ -24,17 +24,17 @@ PROVIDERS = ("anthropic", "deepseek", "openai", "ollama")
 class LLM:
     def __init__(
         self,
-        provider:    Optional[str] = None,
-        model:       Optional[str] = None,
-        system:      Optional[str] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        system: Optional[str] = None,
         temperature: float = 0.7,
-        max_tokens:  int   = 4096,
+        max_tokens: int = 4096,
     ):
-        self.provider    = provider    or os.getenv("LLM_PROVIDER", "anthropic")
-        self.model       = model       or os.getenv("LLM_MODEL",    "claude-sonnet-4-6")
-        self.system      = system
+        self.provider = provider or os.getenv("LLM_PROVIDER", "anthropic")
+        self.model = model or os.getenv("LLM_MODEL", "claude-sonnet-4-6")
+        self.system = system
         self.temperature = temperature
-        self.max_tokens  = max_tokens
+        self.max_tokens = max_tokens
 
         if self.provider not in PROVIDERS:
             raise ValueError(f"Unknown provider '{self.provider}'. Options: {PROVIDERS}")
@@ -48,7 +48,7 @@ class LLM:
         stop_reason is "end_turn", "tool_use", or "max_tokens".
         """
         msgs = self._normalize(messages)
-        sys  = system or self.system
+        sys = system or self.system
 
         if self.provider == "anthropic":
             return self._retry(lambda: self._anthropic_tools(msgs, schemas, sys))
@@ -64,7 +64,7 @@ class LLM:
         system:   overrides instance system prompt for this call only.
         """
         msgs = self._normalize(messages)
-        sys  = system or self.system
+        sys = system or self.system
 
         if self.provider == "anthropic":
             return self._retry(lambda: self._anthropic(msgs, sys))
@@ -77,33 +77,37 @@ class LLM:
 
     def _anthropic_tools(self, messages, schemas, system):
         import anthropic
+
         client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        kwargs = dict(model=self.model, max_tokens=self.max_tokens,
-                      temperature=self.temperature, messages=messages, tools=schemas)
+        kwargs = dict(
+            model=self.model, max_tokens=self.max_tokens, temperature=self.temperature, messages=messages, tools=schemas
+        )
         if system:
             kwargs["system"] = system
         resp = client.messages.create(**kwargs)
         text = " ".join(b.text for b in resp.content if hasattr(b, "text"))
-        tool_calls = [
-            {"id": b.id, "name": b.name, "args": b.input}
-            for b in resp.content if b.type == "tool_use"
-        ]
+        tool_calls = [{"id": b.id, "name": b.name, "args": b.input} for b in resp.content if b.type == "tool_use"]
         return text, tool_calls, resp.stop_reason
 
     def _openai_compat_tools(self, messages, schemas, system):
         from openai import OpenAI
-        bases  = {"deepseek": "https://api.deepseek.com", "openai": "https://api.openai.com/v1"}
-        keys   = {"deepseek": os.getenv("DEEPSEEK_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
+
+        bases = {"deepseek": "https://api.deepseek.com", "openai": "https://api.openai.com/v1"}
+        keys = {"deepseek": os.getenv("DEEPSEEK_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
         client = OpenAI(base_url=bases[self.provider], api_key=keys[self.provider])
         all_msgs = ([{"role": "system", "content": system}] if system else []) + messages
         resp = client.chat.completions.create(
-            model=self.model, messages=all_msgs, tools=schemas,
-            temperature=self.temperature, max_tokens=self.max_tokens,
+            model=self.model,
+            messages=all_msgs,
+            tools=schemas,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
         )
         msg = resp.choices[0].message
         tool_calls = []
         if msg.tool_calls:
             import json
+
             tool_calls = [
                 {"id": tc.id, "name": tc.function.name, "args": json.loads(tc.function.arguments)}
                 for tc in msg.tool_calls
@@ -113,23 +117,32 @@ class LLM:
         return msg.content or "", tool_calls, stop
 
     def _ollama_tools(self, messages, schemas, system):
-        import requests, uuid
-        base     = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+        import requests
+        import uuid
+
+        base = os.getenv("OLLAMA_HOST", "http://localhost:11434")
         all_msgs = ([{"role": "system", "content": system}] if system else []) + messages
         # Convert Anthropic-style schemas to Ollama format (OpenAI-compatible)
         ollama_tools = [
-            {"type": "function", "function": {
-                "name": s["name"],
-                "description": s.get("description", ""),
-                "parameters": s.get("input_schema", s.get("parameters", {})),
-            }}
+            {
+                "type": "function",
+                "function": {
+                    "name": s["name"],
+                    "description": s.get("description", ""),
+                    "parameters": s.get("input_schema", s.get("parameters", {})),
+                },
+            }
             for s in schemas
         ]
         resp = requests.post(
             f"{base}/api/chat",
-            json={"model": self.model, "messages": all_msgs, "tools": ollama_tools,
-                  "stream": False, "options": {"temperature": self.temperature,
-                                               "num_predict": self.max_tokens}},
+            json={
+                "model": self.model,
+                "messages": all_msgs,
+                "tools": ollama_tools,
+                "stream": False,
+                "options": {"temperature": self.temperature, "num_predict": self.max_tokens},
+            },
             timeout=120,
         )
         resp.raise_for_status()
@@ -137,8 +150,7 @@ class LLM:
         text = msg.get("content", "") or ""
         raw_calls = msg.get("tool_calls") or []
         tool_calls = [
-            {"id": str(uuid.uuid4()), "name": tc["function"]["name"],
-             "args": tc["function"].get("arguments", {})}
+            {"id": str(uuid.uuid4()), "name": tc["function"]["name"], "args": tc["function"].get("arguments", {})}
             for tc in raw_calls
         ]
         done_reason = resp.json().get("done_reason", "")
@@ -149,9 +161,9 @@ class LLM:
 
     def _anthropic(self, messages, system):
         import anthropic
+
         client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        kwargs = dict(model=self.model, max_tokens=self.max_tokens,
-                      temperature=self.temperature, messages=messages)
+        kwargs = dict(model=self.model, max_tokens=self.max_tokens, temperature=self.temperature, messages=messages)
         if system:
             kwargs["system"] = system
         resp = client.messages.create(**kwargs)
@@ -159,24 +171,32 @@ class LLM:
 
     def _openai_compat(self, messages, system):
         from openai import OpenAI
+
         bases = {"deepseek": "https://api.deepseek.com", "openai": "https://api.openai.com/v1"}
-        keys  = {"deepseek": os.getenv("DEEPSEEK_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
+        keys = {"deepseek": os.getenv("DEEPSEEK_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
         client = OpenAI(base_url=bases[self.provider], api_key=keys[self.provider])
         all_msgs = ([{"role": "system", "content": system}] if system else []) + messages
         resp = client.chat.completions.create(
-            model=self.model, messages=all_msgs,
-            temperature=self.temperature, max_tokens=self.max_tokens,
+            model=self.model,
+            messages=all_msgs,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
         )
         return resp.choices[0].message.content or ""
 
     def _ollama(self, messages, system):
         import requests
-        base     = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+
+        base = os.getenv("OLLAMA_HOST", "http://localhost:11434")
         all_msgs = ([{"role": "system", "content": system}] if system else []) + messages
         resp = requests.post(
             f"{base}/api/chat",
-            json={"model": self.model, "messages": all_msgs, "stream": False,
-                  "options": {"temperature": self.temperature, "num_predict": self.max_tokens}},
+            json={
+                "model": self.model,
+                "messages": all_msgs,
+                "stream": False,
+                "options": {"temperature": self.temperature, "num_predict": self.max_tokens},
+            },
             timeout=120,
         )
         resp.raise_for_status()
@@ -190,8 +210,7 @@ class LLM:
             try:
                 return fn()
             except Exception as e:
-                status = (getattr(getattr(e, "response", None), "status_code", None)
-                          or getattr(e, "status_code", None))
+                status = getattr(getattr(e, "response", None), "status_code", None) or getattr(e, "status_code", None)
                 name = type(e).__name__.lower()
                 transient = (
                     status in (429, 500, 502, 503, 504)
@@ -200,7 +219,7 @@ class LLM:
                     or "ratelimit" in name
                 )
                 if transient and attempt < max_attempts - 1:
-                    time.sleep(2 ** attempt)
+                    time.sleep(2**attempt)
                     continue
                 raise
 
