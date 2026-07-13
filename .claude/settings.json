@@ -15,10 +15,16 @@
       "Edit(/.claude/skills/pr-report/**)",
       "Bash(git add *)",
       "Bash(rm /Users/danielocando/daniel-harness/.claude/.no-proteger *)",
-      "Bash(rm .claude/hooks/_test_dangerous.json)"
+      "Bash(rm .claude/hooks/_test_dangerous.json)",
+      "Bash(git commit -m ' *)",
+      "Skill(artifact-design)",
+      "Skill(artifact-design:*)",
+      "Bash(.claude/hooks/proteger.sh)"
     ],
     "additionalDirectories": [
-      "/Users/danielocando/daniel-harness/.claude"
+      "/Users/danielocando/daniel-harness/.claude",
+      "/tmp",
+      "/private/tmp"
     ]
   },
   "hooks": {
