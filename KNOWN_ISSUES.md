@@ -25,6 +25,27 @@ razonar sobre "qué herramienta llamé antes y qué devolvió". Diseño delibera
 mantener el contexto limpio. Si un proyecto lo necesita, persistir manualmente los
 tool results antes de llamar a `agent.run()`.
 
+## .claude/hooks/proteger.sh
+
+**Confirmado en vivo: falso positivo cuando el comando cita/describe texto peligroso.**
+El primer uso real del hook (un `git commit` cuyo mensaje describía las reglas del propio
+hook, con la frase literal "rm -rf" dentro del texto) se bloqueó — el regex mira el string
+completo del comando, no distingue una ejecución real de una cita entre comillas. Mitigado
+con un opt-out: `.claude/.no-proteger` desactiva el hook por completo. No hay mitigación más
+fina todavía (p.ej. ignorar el contenido dentro de comillas de un heredoc) — si esto molesta
+seguido, es la siguiente mejora a hacer, no el opt-out permanente.
+
+**Formato de `tool_input` no verificado contra la integración real más allá de este caso.**
+Verifiqué las reglas con stdin sintético y con el uso real de git commit de arriba — no
+verificado que el orden de dos hooks en el mismo array `PreToolUse` (proteger.sh antes que
+pre_commit.sh) se respete siempre tal como está declarado en `settings.json`. Falla abierto
+por diseño (si no puede parsear el input, deja pasar). Adaptado de `danger-guard.mjs`
+(github.com/ericrisco/rsc-harness), reescrito en bash para no añadir dependencia de Node.
+
+**La lista de patrones es una allowlist de lo conocido, no una prueba de seguridad.**
+Cubre los comandos irreversibles más comunes, no todos los posibles. Un comando destructivo
+con sintaxis no contemplada (alias, `eval`, variables indirectas) pasa sin bloquear.
+
 ## core/llm.py
 
 **Retry limitado a 3 intentos con backoff exponencial.**

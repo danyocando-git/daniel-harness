@@ -31,7 +31,10 @@ Usage:
 """
 
 import inspect
+import re
 from typing import Callable, Optional
+
+_ARG_LINE = re.compile(r"^\s*(\w+)(\s*\([^)]*\))?:\s*(.+)$")
 
 
 class ToolRegistry:
@@ -82,23 +85,53 @@ class ToolRegistry:
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def _params(self, fn: Callable) -> dict:
-        """Extract parameter schema from function signature."""
-        sig    = inspect.signature(fn)
-        hints  = fn.__annotations__
-        props  = {}
+        """Extract parameter schema from function signature and docstring."""
+        sig = inspect.signature(fn)
+        hints = fn.__annotations__
+        arg_docs = self._parse_arg_docs(fn.__doc__ or "")
+        props = {}
         required = []
         for name, param in sig.parameters.items():
             if name == "self":
                 continue
             py_type = hints.get(name, str)
-            props[name] = {"type": self._py_to_json(py_type)}
+            prop = {"type": self._py_to_json(py_type)}
+            if name in arg_docs:
+                prop["description"] = arg_docs[name]
+            props[name] = prop
             if param.default is inspect.Parameter.empty:
                 required.append(name)
         return {"properties": props, "required": required}
 
+    def _parse_arg_docs(self, doc: str) -> dict:
+        """Parse a Google-style 'Args:' block into {param_name: description}.
+        Returns {} if the docstring has no Args: section — tool-calling still
+        works, it just falls back to the bare type with no per-param hint."""
+        if not doc:
+            return {}
+        lines = doc.splitlines()
+        starts = [i for i, line in enumerate(lines) if line.strip() in ("Args:", "Arguments:")]
+        if not starts:
+            return {}
+        descriptions: dict = {}
+        current = None
+        for line in lines[starts[0] + 1 :]:
+            if not line.strip():
+                continue
+            if line.strip().endswith(":") and line == line.lstrip():
+                break  # reached the next top-level section (Returns:, Raises:, ...)
+            match = _ARG_LINE.match(line)
+            if match:
+                current = match.group(1)
+                descriptions[current] = match.group(3).strip()
+            elif current:
+                descriptions[current] += " " + line.strip()
+        return descriptions
+
     def _py_to_json(self, py_type) -> str:
         import types as _types
         import typing
+
         # Unwrap Optional[X]/Union[X,None] — both typing.Optional and PEP-604 (int | None)
         if isinstance(py_type, _types.UnionType) or typing.get_origin(py_type) is typing.Union:
             args = [a for a in typing.get_args(py_type) if a is not type(None)]
@@ -109,18 +142,19 @@ class ToolRegistry:
             return "array"
         if origin is dict:
             return "object"
-        return {str: "string", int: "integer", float: "number",
-                bool: "boolean", list: "array", dict: "object"}.get(py_type, "string")
+        return {str: "string", int: "integer", float: "number", bool: "boolean", list: "array", dict: "object"}.get(
+            py_type, "string"
+        )
 
     def _anthropic_schema(self, name: str, fn: Callable) -> dict:
         p = self._params(fn)
         return {
-            "name":        name,
+            "name": name,
             "description": (fn.__doc__ or "").strip(),
             "input_schema": {
-                "type":       "object",
+                "type": "object",
                 "properties": p["properties"],
-                "required":   p["required"],
+                "required": p["required"],
             },
         }
 
@@ -129,12 +163,12 @@ class ToolRegistry:
         return {
             "type": "function",
             "function": {
-                "name":        name,
+                "name": name,
                 "description": (fn.__doc__ or "").strip(),
                 "parameters": {
-                    "type":       "object",
+                    "type": "object",
                     "properties": p["properties"],
-                    "required":   p["required"],
+                    "required": p["required"],
                 },
             },
         }
