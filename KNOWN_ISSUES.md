@@ -2,14 +2,13 @@
 
 ## agents/base.py — tool loop
 
-**Formato tool_result de Anthropic no probado en live.**
-El bloque `{"type": "tool_result", "tool_use_id": ..., "content": ...}` sigue la
-documentación oficial de Anthropic (infiero, no verificado en live en este repo).
-Verificar con `ANTHROPIC_API_KEY=sk-... python -m pytest tests/ -v` antes de depender de él.
+**Verificado en live (2026-12-22): tool loop de Anthropic** con Haiku 5.5 y Sonnet 5.5, incluidas
+2-3 llamadas a herramientas en paralelo en la misma ronda. **No visto en live:** una ronda con bloques de
+razonamiento (`thinking`) — el modelo no razonó en las pruebas. El código los reenvía tal cual
+(`llm.last_content`), que es lo que pide la documentación; si algún día da 400, mirar aquí primero.
 
-**max_tool_rounds=5 es arbitrario.**
-Si una tarea necesita más de 5 llamadas a tools, el agente devuelve un mensaje de error
-en vez de la respuesta. Ajustar en la subclase: `max_tool_rounds = 10`.
+**max_tool_rounds=10 es arbitrario** (antes 5). Si una tarea necesita más rondas, el agente devuelve
+"Max tool rounds reached" en vez de la respuesta. Ajustar en la subclase.
 
 **_tool_loop_text sin tests de integración.**
 El loop de texto (ReAct fallback, disponible pero no usado por defecto) depende de que
@@ -48,12 +47,76 @@ con sintaxis no contemplada (alias, `eval`, variables indirectas) pasa sin bloqu
 
 ## core/llm.py
 
-**Retry limitado a 3 intentos con backoff exponencial.**
-`_retry()` cubre 429, 5xx, connection y timeout. No cubre cuotas diarias ni errores
-de autenticación (401/403) — esos suben inmediatamente sin reintentar.
+**Retry: Anthropic/OpenAI usan los reintentos de su SDK (2); Ollama usa `_retry()` (3 intentos).**
+Ninguno reintenta cuotas diarias ni 401/403.
+
+**El arnés no carga `.env` por sí solo.** `LLM` lee `os.getenv`; cada proyecto debe llamar a
+`load_dotenv()` (con ruta explícita si el script vive en otra carpeta: `load_dotenv()` busca junto
+al script, no en el directorio actual).
 
 **Ollama tool calling requiere modelo compatible.**
-`_ollama_tools()` usa el endpoint `/api/chat` con parámetro `tools` (soportado desde
+`LLM._ollama()` usa el endpoint `/api/chat` con parámetro `tools` (soportado desde
 Ollama 0.3+). Modelos sin soporte nativo de tool calling (ej. llama2) ignoran las tools
 y responden en texto plano — el resultado será vacío en tool_calls, no un error explícito.
 Verificar con `TEST_OLLAMA=1 python -m pytest tests/ -v` antes de usar en producción.
+
+## core/llm.py — cambios del 2026-12-22
+
+**`temperature` por defecto pasa de 0.7 a None.** Con None no se envía a Anthropic: Claude 4.7+
+responde 400 a valores no por defecto. En modelos antiguos (Sonnet 4.6) ahora se muestrea con la
+temperatura por defecto de la API (1.0). Para recuperarlo: `LLM(..., temperature=0.7)`.
+
+**`max_tokens` por defecto pasa de 4096 a 16000.** En los Claude actuales el razonamiento gasta de ese
+cupo. **Regresión con modelos antiguos:** el SDK exige streaming por encima de 8192 en Opus 4 / 4.1
+(error local inmediato `Streaming is required`, antes de llamar a la API) y en cualquier modelo hacia
+~21K. Con esos modelos: `LLM(..., max_tokens=8192)`. **DeepSeek** se limita a 8192 automáticamente
+(límite de `deepseek-chat` según su documentación recordada, no verificado en live).
+
+**`chat()` y `json()` lanzan `Refusal` si el modelo se niega** (antes devolvían texto vacío sin avisar).
+El agente lo captura y devuelve un mensaje. Código propio que llame a `llm.chat()` debe contemplarlo.
+
+**Verificado en live con Haiku 5.5:** `chat`, `json` (salida estructurada), `cache=True`
+(5.219 tokens escritos → leídos en la 2.ª llamada) y `last_usage` / `CostTracker`.
+**No verificado en live:** OpenAI, DeepSeek y Ollama tras el refactor (solo tests con mocks);
+`response_format` de DeepSeek es modo JSON sin esquema (infiero de su API, no probado).
+
+## core/evals.py
+
+**El coste se mide con un `CostTracker` temporal sobre el `llm` que se pasa** (cuenta todas las
+llamadas de cada caso, también las de un agente con varias rondas). Si el grader `llm_judge` usa ese
+mismo objeto LLM, su coste se suma al del sistema evaluado: usar un LLM distinto para el juez.
+Modelos fuera de `PRICES` (OpenAI, DeepSeek) aparecen con coste 0.
+
+## core/tools.py
+
+**`call_checked()` marca fallo solo si la herramienta lanzó una excepción o no existe.** Una herramienta
+que quiera señalar un fallo debe lanzar una excepción, no devolver un texto que empiece por "Error".
+
+## core/costs.py
+
+**Precios escritos a mano** (tabla de la skill claude-api, 2026-11-03). Cache read de Opus 5, Sonnet 5 y
+Haiku 5.5 inferido como 0.1 × input. Haiku 5.5 cobra más por encima de 100K tokens de prompt: no
+modelado. Modelos desconocidos cuestan 0 sin avisar.
+
+## core/mcp.py
+
+**Arranque fallido:** si el servidor no responde en `timeout`, se cancela la sesión y la librería
+cierra el proceso (~2 s de gracia, probado con un test). **Timeout de herramienta:** devuelve error
+con mensaje claro, pero la llamada no se cancela en el servidor: puede seguir ejecutándose allí.
+**Nombres:** dos herramientas que se sanean al mismo nombre (`a.b` / `a_b`) lanzan `ValueError` —
+usar `prefix=`.
+**Escrito contra mcp 2.x** (`MCPServer`, `input_schema`, `is_error`). mcp 1.x tiene otra API: no compatible.
+**Solo lee la primera página de herramientas** de un servidor. **Contenido no textual** (imágenes) se
+devuelve como `[image content]`. Probado con servidor en proceso; **no probado con servidores stdio
+reales (npx) ni remotos por HTTP**.
+
+## core/memory.py — RAG
+
+**Re-indexar una fuente más corta deja trozos viejos** al final: llamar a `delete_source()` antes.
+**Tamaños en caracteres, no en tokens.** **PDF:** `pypdf` extrae texto; PDFs escaneados (imagen)
+devuelven vacío.
+
+## venv
+
+**El `pip` del venv apunta a `/Users/danielocando/daniel-harness/...` (ruta antigua).** La carpeta se
+movió después de crear el venv. `python -m pip` funciona; para arreglarlo de raíz, recrear el venv.

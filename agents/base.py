@@ -20,23 +20,28 @@ Usage:
                 import yfinance as yf
                 return str(yf.Ticker(ticker).fast_info["last_price"])
 
-    agent = StockAgent(provider="anthropic", model="claude-sonnet-4-6")
+    agent = StockAgent(provider="anthropic", model="claude-sonnet-5-5")
     reply = agent.run("What is NVDA trading at right now?")
     reply = agent.run("And AMD?")   # memory keeps context
     agent.reset()                   # wipe conversation
+
+    # Tools from an MCP server (see core/mcp.py)
+    agent.add_mcp(["npx", "-y", "@modelcontextprotocol/server-filesystem", "/tmp"])
+    agent.run("What files are in /tmp?")
+    agent.close()
 """
 
 import json
 import time
 
-from core.llm import LLM
+from core.llm import LLM, Refusal
 from core.memory import Memory
 from core.tools import ToolRegistry
 
 
 class Agent:
     system_prompt: str = "You are a helpful assistant."
-    max_tool_rounds: int = 5  # safety: max tool calls per user turn
+    max_tool_rounds: int = 10  # safety: max LLM↔tool round trips per user turn
 
     def __init__(
         self,
@@ -60,6 +65,7 @@ class Agent:
         )
         self.tools = ToolRegistry()
         self.trace_path = trace_path
+        self._mcp = []  # open MCP connections, closed by close()
 
     # ── Public ────────────────────────────────────────────────────────────────
 
@@ -70,7 +76,10 @@ class Agent:
 
         # If no tools registered — direct reply
         if not self.tools:
-            reply = self.llm.chat(messages)
+            try:
+                reply = self.llm.chat(messages)
+            except Refusal:
+                reply = "The model declined to answer this request."
             self.memory.add("assistant", reply)
             return reply
 
@@ -82,6 +91,20 @@ class Agent:
     def reset(self):
         """Wipe conversation history."""
         self.memory.clear()
+
+    def add_mcp(self, server, prefix: str = "", **kwargs):
+        """Connect an MCP server and register its tools. server: command list, URL, or MCPServer."""
+        from core.mcp import connect_mcp
+
+        conn = connect_mcp(self.tools, server, prefix=prefix, **kwargs)
+        self._mcp.append(conn)
+        return conn
+
+    def close(self):
+        """Close MCP connections (stops stdio server processes)."""
+        for conn in self._mcp:
+            conn.close()
+        self._mcp = []
 
     # ── Tool loop ─────────────────────────────────────────────────────────────
 
@@ -99,6 +122,9 @@ class Agent:
 
         for _ in range(self.max_tool_rounds):
             text, tool_calls, stop_reason = self.llm.chat_with_tools(msgs, schemas, system=self.system_prompt)
+
+            if stop_reason == "refusal":
+                return text or "The model declined to answer this request."
 
             if stop_reason == "max_tokens":
                 return text or "Response truncated (max_tokens reached)."
@@ -125,24 +151,25 @@ class Agent:
 
             # Append tool calls + results in the format each provider expects
             if provider == "anthropic":
-                # Anthropic needs the raw content blocks back — reconstruct from tool_calls
-                assistant_content = ([{"type": "text", "text": text}] if text else []) + [
-                    {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]} for tc in tool_calls
-                ]
-                msgs.append({"role": "assistant", "content": assistant_content})
-                msgs.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": tc["id"],
-                                "content": self.tools.call(tc["name"], tc["args"]),
-                            }
-                            for tc in tool_calls
-                        ],
-                    }
+                # Send the raw content blocks back untouched: on current Claude models they include
+                # thinking blocks, which must be returned as-is. Reconstruct only if unavailable (mocks).
+                assistant_content = self.llm.last_content or (
+                    ([{"type": "text", "text": text}] if text else [])
+                    + [
+                        {"type": "tool_use", "id": tc["id"], "name": tc["name"], "input": tc["args"]}
+                        for tc in tool_calls
+                    ]
                 )
+                msgs.append({"role": "assistant", "content": assistant_content})
+                results = []
+                for tc in tool_calls:
+                    out, failed = self.tools.call_checked(tc["name"], tc["args"])
+                    block = {"type": "tool_result", "tool_use_id": tc["id"], "content": out}
+                    if failed:
+                        block["is_error"] = True  # lets the model know it failed instead of trusting it
+                    results.append(block)
+                # All results in ONE user message — splitting them discourages parallel tool calls.
+                msgs.append({"role": "user", "content": results})
             elif provider == "ollama":
                 # Ollama expects arguments as a dict object, not a JSON string
                 msgs.append(

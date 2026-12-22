@@ -40,6 +40,8 @@ _ARG_LINE = re.compile(r"^\s*(\w+)(\s*\([^)]*\))?:\s*(.+)$")
 class ToolRegistry:
     def __init__(self):
         self._tools: dict[str, Callable] = {}
+        # Tools that bring their own JSON schema (e.g. from an MCP server): name -> (description, input_schema)
+        self._raw: dict[str, tuple] = {}
 
     # ── Registration ──────────────────────────────────────────────────────────
 
@@ -52,17 +54,29 @@ class ToolRegistry:
         """Register a function programmatically (without decorator)."""
         self._tools[name or fn.__name__] = fn
 
+    def register_schema(self, name: str, fn: Callable, description: str, input_schema: dict):
+        """Register a tool with an explicit JSON schema instead of deriving it from the signature.
+
+        fn receives the arguments as keyword args. Used by core.mcp for tools from MCP servers.
+        """
+        self._tools[name] = fn
+        self._raw[name] = (description, input_schema)
+
     # ── Dispatch ──────────────────────────────────────────────────────────────
 
     def call(self, name: str, args: dict) -> str:
         """Call a tool by name with a dict of arguments. Returns str result."""
+        return self.call_checked(name, args)[0]
+
+    def call_checked(self, name: str, args: dict) -> tuple:
+        """Like call(), but returns (result, failed). failed=True only if the tool raised or doesn't exist —
+        a tool that legitimately returns "Error rate: 2%" is not a failure."""
         if name not in self._tools:
-            return f"Error: tool '{name}' not found. Available: {self.names()}"
+            return f"Error: tool '{name}' not found. Available: {self.names()}", True
         try:
-            result = self._tools[name](**args)
-            return str(result)
+            return str(self._tools[name](**args)), False
         except Exception as e:
-            return f"Error calling '{name}': {e}"
+            return f"Error calling '{name}': {type(e).__name__}: {e}", True
 
     # ── Schema generation ─────────────────────────────────────────────────────
 
@@ -147,6 +161,9 @@ class ToolRegistry:
         )
 
     def _anthropic_schema(self, name: str, fn: Callable) -> dict:
+        if name in self._raw:
+            desc, schema = self._raw[name]
+            return {"name": name, "description": desc, "input_schema": schema}
         p = self._params(fn)
         return {
             "name": name,
@@ -159,6 +176,9 @@ class ToolRegistry:
         }
 
     def _openai_schema(self, name: str, fn: Callable) -> dict:
+        if name in self._raw:
+            desc, schema = self._raw[name]
+            return {"type": "function", "function": {"name": name, "description": desc, "parameters": schema}}
         p = self._params(fn)
         return {
             "type": "function",

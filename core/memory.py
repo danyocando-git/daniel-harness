@@ -21,6 +21,13 @@ Usage:
     mem.store("Kevin Cook bullish on semis this week",   metadata={"source": "skool"})
     results = mem.search("semiconductor buy signal", n=3)
     # returns list of {"text": ..., "metadata": ..., "distance": ...}
+
+    # RAG over documents — split into chunks, re-indexing the same source replaces it
+    mem.store_document(load_text("manual.pdf"), source="manual.pdf")
+    context = mem.search_text("how do I issue an invoice?", n=4)   # paste into the prompt
+
+    # Spanish / multilingual: use a multilingual embedding model (local, via Ollama)
+    mem = Memory(db_path="./data/memory", ollama_model="bge-m3")   # ollama pull bge-m3
 """
 
 from typing import Optional
@@ -76,6 +83,30 @@ class Memory:
             ids=[doc_id or str(uuid.uuid4())],
         )
 
+    def store_document(self, text: str, source: str, chunk_size: int = 1200, overlap: int = 200, metadata=None):
+        """Split a long text into chunks and store them. Returns the number of chunks.
+
+        Chunk ids are "<source>::<i>", so storing the same source again overwrites its chunks.
+        If the new version is shorter, old trailing chunks remain — call delete_source() first.
+        """
+        if not self._chroma:
+            raise RuntimeError("Pass db_path to Memory() to enable long-term storage.")
+        chunks = chunk_text(text, chunk_size, overlap)
+        if not chunks:
+            return 0
+        self._chroma.upsert(
+            documents=chunks,
+            metadatas=[{**(metadata or {}), "source": source, "chunk": i} for i in range(len(chunks))],
+            ids=[f"{source}::{i}" for i in range(len(chunks))],
+        )
+        return len(chunks)
+
+    def delete_source(self, source: str):
+        """Remove every chunk stored from `source`."""
+        if not self._chroma:
+            raise RuntimeError("Pass db_path to Memory() to enable long-term storage.")
+        self._chroma.delete(where={"source": source})
+
     def search(self, query: str, n: int = 5) -> list:
         """Semantic search. Returns list of {text, metadata, distance}."""
         if not self._chroma:
@@ -95,7 +126,9 @@ class Memory:
         hits = self.search(query, n=n)
         if not hits:
             return "No relevant memory found."
-        return "\n---\n".join(h["text"] for h in hits)
+        return "\n---\n".join(
+            f"[{h['metadata']['source']}]\n{h['text']}" if h["metadata"].get("source") else h["text"] for h in hits
+        )
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
@@ -121,7 +154,8 @@ class Memory:
         ef = self._embed_fn
         if ef is None:
             # WARNING: downloads a MiniLM ONNX model (~25MB) from HuggingFace on first use.
-            # For offline/local-only projects use ollama_model="nomic-embed-text" instead.
+            # WARNING: MiniLM is trained mostly on English — retrieval in Spanish is weaker (inferred, not
+            # measured here). For Spanish/multilingual or offline use: ollama_model="bge-m3".
             from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
             ef = DefaultEmbeddingFunction()
@@ -131,3 +165,48 @@ class Memory:
             metadata={"hnsw:space": "cosine"},
             embedding_function=ef,
         )
+
+
+# ── Document helpers ──────────────────────────────────────────────────────────
+
+
+def chunk_text(text: str, chunk_size: int = 1200, overlap: int = 200) -> list:
+    """Split text into ~chunk_size-character chunks, preferring paragraph, then sentence boundaries.
+
+    overlap: characters repeated from the end of the previous chunk, so an idea cut in half
+    is still findable. Sizes are in characters (~4 chars per token in English, somewhat fewer in Spanish).
+    """
+    if not 0 <= overlap < chunk_size:
+        raise ValueError("overlap must be >= 0 and smaller than chunk_size")
+    text = text.strip()
+    chunks, start = [], 0
+    while start < len(text):
+        end = min(start + chunk_size, len(text))
+        if end < len(text):
+            window = text[start:end]
+            for sep in ("\n\n", "\n", ". ", " "):
+                cut = window.rfind(sep)
+                if cut > chunk_size // 2:
+                    end = start + cut + len(sep)
+                    break
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+        if end >= len(text):
+            break
+        # A boundary cut can make this chunk shorter than `overlap`; cap the overlap at half the chunk
+        # so we always advance (otherwise the chunk count explodes).
+        start = end - min(overlap, (end - start) // 2)
+    return chunks
+
+
+def load_text(path: str) -> str:
+    """Read .txt / .md / any text file, or a .pdf (needs `pip install pypdf`)."""
+    from pathlib import Path
+
+    p = Path(path)
+    if p.suffix.lower() == ".pdf":
+        from pypdf import PdfReader
+
+        return "\n\n".join(page.extract_text() or "" for page in PdfReader(str(p)).pages)
+    return p.read_text(encoding="utf-8")

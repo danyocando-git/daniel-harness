@@ -3,11 +3,15 @@ python-dotenv
 requests
 
 # LLM providers — install only what you use
-anthropic>=0.40.0
+anthropic>=0.116.0     # output_config + cache_control verified on 0.116
 openai>=1.0.0          # also covers DeepSeek (same client)
 
-# Long-term memory
+# Long-term memory / RAG
 chromadb>=0.5.0
+pypdf>=5.0.0            # load_text() on PDFs
+
+# MCP tools (core/mcp.py) — written for the 2.x API
+mcp>=2.0.0
 
 # Tests + lint
 pytest>=8.0.0
