@@ -1,3 +1,4 @@
+-c constraints.txt      # exact versions known to work (bcrypt > 5.0.0 needs a Rust compiler on this Mac)
 # Core — always needed
 python-dotenv
 requests

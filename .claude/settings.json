@@ -6,7 +6,6 @@
       "WebFetch(domain:unsloth.ai)",
       "WebFetch(domain:the-decoder.com)",
       "Bash(gh api *)",
-      "Bash(chmod +x /Users/danielocando/daniel-harness/.claude/hooks/proteger.sh)",
       "Bash(./.claude/hooks/proteger.sh)",
       "Bash(echo \"exit: $?\")",
       "Bash(python3 -c \"import json; json.load\\(open\\('.claude/settings.json'\\)\\)\")",
@@ -14,15 +13,12 @@
       "Bash(bash scripts/verificar.sh)",
       "Edit(/.claude/skills/pr-report/**)",
       "Bash(git add *)",
-      "Bash(rm /Users/danielocando/daniel-harness/.claude/.no-proteger *)",
-      "Bash(rm .claude/hooks/_test_dangerous.json)",
       "Bash(git commit -m ' *)",
       "Skill(artifact-design)",
       "Skill(artifact-design:*)",
       "Bash(.claude/hooks/proteger.sh)"
     ],
     "additionalDirectories": [
-      "/Users/danielocando/daniel-harness/.claude",
       "/tmp",
       "/private/tmp"
     ]

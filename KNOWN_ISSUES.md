@@ -116,7 +116,8 @@ reales (npx) ni remotos por HTTP**.
 **Tamaños en caracteres, no en tokens.** **PDF:** `pypdf` extrae texto; PDFs escaneados (imagen)
 devuelven vacío.
 
-## venv
+## Dependencias
 
-**El `pip` del venv apunta a `/Users/danielocando/daniel-harness/...` (ruta antigua).** La carpeta se
-movió después de crear el venv. `python -m pip` funciona; para arreglarlo de raíz, recrear el venv.
+**Versiones fijadas en `constraints.txt`** (congeladas del venv que funcionaba, 2026-12-22). Para subir
+una librería: cambiar su línea, reinstalar y pasar `verificar.sh`. bcrypt > 5.0.0 pide compilador Rust
+en este Mac.
