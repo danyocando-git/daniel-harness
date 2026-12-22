@@ -34,6 +34,12 @@ con un opt-out: `.claude/.no-proteger` desactiva el hook por completo. No hay mi
 fina todavía (p.ej. ignorar el contenido dentro de comillas de un heredoc) — si esto molesta
 seguido, es la siguiente mejora a hacer, no el opt-out permanente.
 
+**Confirmado en vivo (2026-12-22): falso positivo con `git rm --cached`.** La regla de borrado
+recursivo forzado busca la palabra `rm` y, por separado, cualquier palabra con guion que contenga una
+`r` y otra que contenga una `f`. Las disparan `--short`, `ls-files` o `--file` aunque no haya ninguna
+flag real de recursivo/forzado — y también un heredoc que solo describe la regla. Rodeo: separar el
+comando o escribir el texto con el editor. Mejora pendiente: exigir que las flags vayan pegadas al `rm`.
+
 **Formato de `tool_input` no verificado contra la integración real más allá de este caso.**
 Verifiqué las reglas con stdin sintético y con el uso real de git commit de arriba — no
 verificado que el orden de dos hooks en el mismo array `PreToolUse` (proteger.sh antes que
