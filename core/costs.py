@@ -9,6 +9,9 @@ Usage:
     print(tracker.summary())             # per model: calls, tokens, USD
     cost("claude-opus-5-5", llm.last_usage)  # one call
 
+Show it in euros (APIs bill in USD; the bank converts — the rate is informative, not your invoice):
+    print(tracker.summary(currency="EUR"))   # rate from env USD_EUR_RATE, else the ECB rate (Frankfurter)
+
 Prices in USD per million tokens: (input, output, cache_read). Cache writes = 1.25 × input (5-minute TTL).
 Source: claude-api skill model table, cached 2026-11-03. Prices change — re-check before quoting them.
 """
@@ -25,6 +28,24 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
 CACHE_WRITE_MULTIPLIER = 1.25
+
+_rate_cache = {}
+
+
+def usd_to_eur_rate() -> float:
+    """USD→EUR rate. Env USD_EUR_RATE wins (reproducible, offline); otherwise the daily ECB reference rate
+    from api.frankfurter.dev (free, no key), cached for the process. Raises if neither is available."""
+    import os
+
+    if os.getenv("USD_EUR_RATE"):
+        return float(os.environ["USD_EUR_RATE"])
+    if "EUR" not in _rate_cache:
+        import requests
+
+        r = requests.get("https://api.frankfurter.dev/v1/latest", params={"base": "USD", "symbols": "EUR"}, timeout=10)
+        r.raise_for_status()
+        _rate_cache["EUR"] = float(r.json()["rates"]["EUR"])
+    return _rate_cache["EUR"]
 
 
 def cost(model: str, usage: dict) -> float:
@@ -62,9 +83,20 @@ class CostTracker:
             row["usd"] += c["usd"]
         return out
 
-    def summary(self) -> str:
-        lines = [f"{'label':<22} {'calls':>6} {'in':>9} {'out':>9} {'USD':>9}"]
+    def total_eur(self, rate: float = None) -> float:
+        return self.total() * (rate if rate is not None else usd_to_eur_rate())
+
+    def summary(self, currency: str = "USD", rate: float = None) -> str:
+        """currency "USD" (what the API bills) or "EUR" (converted with `rate`, or usd_to_eur_rate())."""
+        if currency not in ("USD", "EUR"):
+            raise ValueError("currency must be 'USD' or 'EUR'")
+        k = 1.0 if currency == "USD" else (rate if rate is not None else usd_to_eur_rate())
+        lines = [f"{'label':<22} {'calls':>6} {'in':>9} {'out':>9} {currency:>9}"]
         for label, r in self.by_label().items():
-            lines.append(f"{label:<22} {r['calls']:>6} {r['input_tokens']:>9} {r['output_tokens']:>9} {r['usd']:>9.4f}")
-        lines.append(f"{'TOTAL':<22} {'':>6} {'':>9} {'':>9} {self.total():>9.4f}")
+            lines.append(
+                f"{label:<22} {r['calls']:>6} {r['input_tokens']:>9} {r['output_tokens']:>9} {r['usd'] * k:>9.4f}"
+            )
+        lines.append(f"{'TOTAL':<22} {'':>6} {'':>9} {'':>9} {self.total() * k:>9.4f}")
+        if currency == "EUR":
+            lines.append(f"(1 USD = {k} EUR; the API bills in USD)")
         return "\n".join(lines)

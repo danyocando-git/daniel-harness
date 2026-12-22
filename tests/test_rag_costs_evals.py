@@ -143,3 +143,15 @@ def test_chunk_text_large_overlap_does_not_explode():
         assert n < 30, (size, ov, n)
     with pytest.raises(ValueError):
         chunk_text("abcdefghij", 4, -3)
+
+
+def test_summary_in_euros_uses_env_rate(monkeypatch):
+    monkeypatch.setenv("USD_EUR_RATE", "0.5")
+    t = CostTracker()
+    t.add("claude-opus-5-5", {"input_tokens": 1_000_000})  # $4
+    assert t.total_eur() == pytest.approx(2.0)
+    out = t.summary(currency="EUR")
+    assert "2.0000" in out and "1 USD = 0.5 EUR" in out
+    assert "4.0000" in t.summary()  # USD stays the default
+    with pytest.raises(ValueError):
+        t.summary(currency="GBP")
