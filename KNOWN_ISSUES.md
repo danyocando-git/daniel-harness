@@ -1,5 +1,12 @@
 # Known Issues & Assumptions
 
+## core/memory.py — dependencias
+
+**`tokenizers<1` (v0.1.1, 2026-12-27).** `tokenizers` 1.0 quitó `enable_truncation`, que llama el
+embedding por defecto de chromadb 1.5.9: `store_document` fallaba con `AttributeError` en cualquier
+proyecto que instalara el arnés desde cero (lo vio databay). `constraints.txt` ya lo evitaba aquí, pero
+no viaja con el paquete; `pyproject.toml` sí. Quitar el tope cuando chromadb soporte tokenizers 1.x.
+
 ## agents/base.py — tool loop
 
 **Verificado en live (2026-12-22): tool loop de Anthropic** con Haiku 5.5 y Sonnet 5.5, incluidas
