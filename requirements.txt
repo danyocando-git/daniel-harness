@@ -9,6 +9,7 @@ openai>=1.0.0          # also covers DeepSeek (same client)
 
 # Long-term memory / RAG
 chromadb>=0.5.0
+tokenizers<1            # 1.0 rompe el embedding por defecto de chromadb (enable_truncation)
 pypdf>=5.0.0            # load_text() on PDFs
 
 # MCP tools (core/mcp.py) — written for the 2.x API
