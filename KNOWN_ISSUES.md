@@ -1,5 +1,13 @@
 # Known Issues & Assumptions
 
+## core/voice.py
+
+**Coste estimado, no la factura.** `last_usd` = caracteres × precio por 1000 de la tabla (27-12-2026). ElevenLabs
+cobra en créditos y algunos modelos o planes pueden contar distinto; contrastar con el panel de uso.
+**Sin troceado:** un texto por encima del límite del modelo (10 000 caracteres en multilingual_v2) da error;
+trocear por párrafos es responsabilidad de quien llama.
+**Solo ElevenLabs.** Añadir OpenAI o Google si un caso lo pide (mismo `speak(text, path)`).
+
 ## core/memory.py — dependencias
 
 **`tokenizers<1` (v0.1.1, 2026-12-27).** `tokenizers` 1.0 quitó `enable_truncation`, que llama el

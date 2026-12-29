@@ -10,6 +10,7 @@ core/tools.py    Funciones Python → herramientas (schema generado desde la fir
 core/mcp.py      Herramientas de cualquier servidor MCP, registradas como si fueran locales
 core/costs.py    Tokens → dólares, con precios de caché
 core/evals.py    Mismos casos, varios modelos: aciertos, coste, coste por acierto
+core/voice.py    Texto → audio (ElevenLabs, por HTTP), con coste estimado por carácter
 agents/base.py   Agente: LLM + memoria + bucle de herramientas (llamadas en paralelo, errores marcados)
 ```
 
