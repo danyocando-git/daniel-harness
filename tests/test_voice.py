@@ -57,6 +57,39 @@ def test_guards_empty_text_too_long_and_missing_key(monkeypatch):
         voz.speak("a" * 5001, "x.mp3")
 
 
+def test_write_failure_still_counts_spend_and_keeps_old_audio(tmp_path, monkeypatch):
+    monkeypatch.setattr(voice.requests, "post", lambda *a, **k: _Resp(content=b"new"))
+    old = tmp_path / "l1.mp3"
+    old.write_bytes(b"old")
+
+    def broken_replace(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(voice.os, "replace", broken_replace)
+    voz = Voice(voice_id="abc", api_key="k")
+    with pytest.raises(OSError):
+        voz.speak("Hola", str(old))
+    assert voz.total_chars == 4  # the API charged: the spend is counted
+    assert old.read_bytes() == b"old"  # the previous audio survives
+    assert not (tmp_path / "l1.mp3.tmp").exists()  # no leftovers
+
+
+def test_list_voices_follows_pages(monkeypatch):
+    pages = [
+        {"voices": [{"voice_id": "v1", "name": "A"}], "has_more": True, "next_page_token": "t2"},
+        {"voices": [{"voice_id": "v2", "name": "B"}], "has_more": False},
+    ]
+    seen = []
+
+    def fake_get(url, params, headers, timeout):
+        seen.append(params.get("next_page_token"))
+        return _Resp(json_data=pages[len(seen) - 1])
+
+    monkeypatch.setattr(voice.requests, "get", fake_get)
+    assert Voice.list_voices(api_key="k") == [("v1", "A", None), ("v2", "B", None)]
+    assert seen == [None, "t2"]
+
+
 def test_list_voices(monkeypatch):
     data = {"voices": [{"voice_id": "v1", "name": "Lucía", "category": "premade"}]}
     monkeypatch.setattr(voice.requests, "get", lambda *a, **k: _Resp(json_data=data))

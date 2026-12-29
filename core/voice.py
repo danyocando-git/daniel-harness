@@ -91,30 +91,43 @@ class Voice:
         if resp.status_code != 200:
             raise RuntimeError(f"ElevenLabs {resp.status_code}: {resp.text[:300]}")
 
-        folder = os.path.dirname(path)
-        if folder:
-            os.makedirs(folder, exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(resp.content)
-
+        # Count the spend first: the API already charged, even if saving the file fails below.
         self.last_chars = len(text)
         self.last_usd = len(text) / 1000 * PRICES_PER_1K.get(self.model, 0.0)  # unknown model → 0 (estimate only)
         self.total_chars += self.last_chars
         self.total_usd += self.last_usd
+
+        # Write to a temporary file and swap it in, so a failure never leaves a half-written or lost audio.
+        folder = os.path.dirname(path)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        tmp = f"{path}.tmp"
+        try:
+            with open(tmp, "wb") as f:
+                f.write(resp.content)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
         return path
 
     @staticmethod
     def list_voices(search: Optional[str] = None, api_key: Optional[str] = None, page_size: int = 100) -> list:
-        """Voices your account can use: [(voice_id, name, category)]. category: premade, cloned, generated..."""
+        """Voices your account can use: [(voice_id, name, category)]. category: premade, cloned, generated...
+
+        Follows the pagination (has_more / next_page_token) until every page is read.
+        """
+        key = _key(api_key)
         params = {"page_size": page_size}
         if search:
             params["search"] = search
-        resp = requests.get(
-            f"{API_URL}/v2/voices",
-            params=params,
-            headers={"xi-api-key": _key(api_key)},
-            timeout=30,
-        )
-        if resp.status_code != 200:
-            raise RuntimeError(f"ElevenLabs {resp.status_code}: {resp.text[:300]}")
-        return [(v["voice_id"], v["name"], v.get("category")) for v in resp.json().get("voices", [])]
+        voices = []
+        while True:
+            resp = requests.get(f"{API_URL}/v2/voices", params=params, headers={"xi-api-key": key}, timeout=30)
+            if resp.status_code != 200:
+                raise RuntimeError(f"ElevenLabs {resp.status_code}: {resp.text[:300]}")
+            data = resp.json()
+            voices += [(v["voice_id"], v["name"], v.get("category")) for v in data.get("voices", [])]
+            if not data.get("has_more") or not data.get("next_page_token"):
+                return voices
+            params = {**params, "next_page_token": data["next_page_token"]}
