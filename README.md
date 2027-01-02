@@ -54,6 +54,18 @@ sistemas = {m: (llm := LLM(model=m), llm.chat) for m in ("claude-haiku-5-5", "cl
 print(Eval.table(ev.compare(sistemas)))
 ```
 
+Comprobar que un RAG no inventa (fidelidad, o *faithfulness*): el juez ve los documentos de cada caso.
+
+```python
+from core.evals import Eval, llm_judge
+# 1. Cada caso lleva los documentos que recibió el sistema, sin "expected"
+casos = [{"input": "¿Abrís los sábados?", "context": "Sábados de 9:00 a 13:00, con cita previa."}]
+# 2. El juez comprueba la respuesta contra esos documentos
+fiel = llm_judge(LLM(model="claude-sonnet-5-5"), "Pasa si todo lo que afirma la respuesta está en los documentos")
+# 3. Se examina una respuesta ya guardada
+print(Eval(casos, grader=fiel).run(lambda pregunta: "Sí, de 9:00 a 13:00, con cita previa."))
+```
+
 ## Usarlo en un proyecto
 
 ```bash

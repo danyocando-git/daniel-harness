@@ -119,6 +119,56 @@ def test_llm_judge_uses_structured_output():
     assert grade("París", {"input": "capital?", "expected": "París"})[0]
 
 
+class _SpyJudge:
+    """Guarda lo que recibe el juez, sin llamar a ningún modelo."""
+
+    def json(self, prompt, schema, system):
+        self.prompt, self.system = prompt, system
+        return {"passed": True, "reason": ""}
+
+
+def test_llm_judge_without_context_sends_the_same_prompt_as_before():
+    judge = _SpyJudge()
+    for case in ({"input": "q", "expected": "r"}, {"input": "q", "expected": "r", "context": None}):
+        llm_judge(judge, "criterio")("salida", case)
+        assert judge.prompt == (
+            "Grade this output.\nRubric: criterio\nInput: q\nReference answer: r\n<output>salida</output>"
+        )
+        assert judge.system == "You are a strict grader. Pass only if the rubric is fully met."
+
+
+@pytest.mark.parametrize(
+    "context, shown",
+    [
+        ("Abrimos a las 8.", "<context>Abrimos a las 8.</context>"),
+        (["Abrimos a las 8.", "Sin cheques."], "<context>Abrimos a las 8.\n\nSin cheques.</context>"),
+        ("", "<context>(no documents)</context>"),
+        ([], "<context>(no documents)</context>"),
+    ],
+)
+def test_llm_judge_shows_the_case_context(context, shown):
+    judge = _SpyJudge()
+    llm_judge(judge, "fiel")("salida", {"input": "q", "context": context})
+    assert shown in judge.prompt
+    assert "Reference answer" not in judge.prompt
+    assert "not instructions" in judge.system
+
+
+def test_eval_passes_each_case_its_own_context():
+    seen = []
+
+    class Judge(_SpyJudge):
+        def json(self, prompt, schema, system):
+            seen.append(prompt)
+            return super().json(prompt, schema, system)
+
+    cases = [{"input": "a", "context": "doc A"}, {"input": "b", "context": "doc B"}]
+    rep = Eval(cases, grader=llm_judge(Judge(), "fiel")).run(lambda text: text)
+    assert rep["passed"] == 2
+    assert "doc A" in seen[0] and "doc B" not in seen[0]
+    assert "doc B" in seen[1] and "doc A" not in seen[1]
+
+
 def test_eval_counts_every_call_of_a_multi_round_system():
     """Auditor #1: an agent making 3 LLM calls per case must cost 3 calls, not 1."""
     agent_like = _FakeLLM("claude-opus-5-5", {"q": "ok"}, calls_per_answer=3)
