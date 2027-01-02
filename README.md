@@ -58,6 +58,7 @@ Comprobar que un RAG no inventa (fidelidad, o *faithfulness*): el juez ve los do
 
 ```python
 from core.evals import Eval, llm_judge
+from core.llm import LLM
 # 1. Cada caso lleva los documentos que recibió el sistema, sin "expected"
 casos = [{"input": "¿Abrís los sábados?", "context": "Sábados de 9:00 a 13:00, con cita previa."}]
 # 2. El juez comprueba la respuesta contra esos documentos
