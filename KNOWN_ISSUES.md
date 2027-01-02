@@ -108,6 +108,11 @@ llamadas de cada caso, también las de un agente con varias rondas). Si el grade
 mismo objeto LLM, su coste se suma al del sistema evaluado: usar un LLM distinto para el juez.
 Modelos fuera de `PRICES` (OpenAI, DeepSeek) aparecen con coste 0.
 
+**`llm_judge` ve los documentos solo si el caso trae `context`** (desde `v0.3.0`). `Eval` no los captura:
+si la búsqueda ocurre dentro de `fn`, hay que guardar antes los documentos y la respuesta, y montar el
+caso con ellos. Si el caso trae también `expected`, el juez ve las dos cosas: para medir solo fidelidad,
+quitar `expected`.
+
 ## core/tools.py
 
 **`call_checked()` marca fallo solo si la herramienta lanzó una excepción o no existe.** Una herramienta
